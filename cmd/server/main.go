@@ -10,6 +10,7 @@ import (
 	"github.com/digital-artisan/auto-brand-api/internal/config"
 	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/handlers"
+	"github.com/digital-artisan/auto-brand-api/internal/jobs"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
 	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
@@ -56,6 +57,38 @@ func main() {
 	// Initialize SMS service
 	smsService := services.NewSMSService(cfg.SMSAPIKey)
 
+	// Initialize AI service
+	aiService, err := services.NewAIService(cfg.GCPProjectID, "us-central1")
+	if err != nil {
+		log.Printf("⚠️ AI service initialization failed: %v", err)
+	}
+	defer func() {
+		if aiService != nil {
+			aiService.Close()
+		}
+	}()
+
+	// Initialize cron scheduler
+	scheduler := jobs.NewScheduler()
+
+	// Register AI generation job (runs daily at 2 AM)
+	// Note: Job will register even if AI service is not configured
+	// It will log warnings when it can't perform AI operations
+	aiGenJob := jobs.NewAIGenerationJob(aiService, s3Service)
+	if addErr := scheduler.AddJob(aiGenJob); addErr != nil {
+		log.Printf("⚠️ Failed to register AI generation job: %v", addErr)
+	}
+
+	// Register social posting job (runs every 10 minutes)
+	postingJob := jobs.NewSocialPostingJob(cfg.JWTSecret)
+	if addErr := scheduler.AddJob(postingJob); addErr != nil {
+		log.Printf("⚠️ Failed to register social posting job: %v", addErr)
+	}
+
+	// Start the scheduler
+	scheduler.Start()
+	defer scheduler.Stop()
+
 	// Initialize Fiber app
 	app := fiber.New(fiber.Config{
 		AppName:      "Digital Artisan API",
@@ -75,7 +108,7 @@ func main() {
 	}))
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService)
+	setupRoutes(app, cfg, s3Service, smsService, scheduler)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -100,7 +133,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, scheduler *jobs.Scheduler) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -174,6 +207,30 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Patch("/:id/approve", postHandler.ApprovePost)
 	posts.Post("/:id/regenerate", postHandler.RegeneratePost)
 	posts.Delete("/:id", postHandler.DeletePost)
+
+	// --- Admin/Testing Routes (Protected) ---
+	admin := v1.Group("/admin", authMiddleware)
+
+	// Manual job triggers for testing
+	admin.Post("/jobs/ai-generation/run", func(c *fiber.Ctx) error {
+		go scheduler.RunJobNow("AI Content Generation")
+		return c.JSON(fiber.Map{
+			"message": "AI generation job triggered",
+		})
+	})
+
+	admin.Post("/jobs/social-posting/run", func(c *fiber.Ctx) error {
+		go scheduler.RunJobNow("Social Media Posting")
+		return c.JSON(fiber.Map{
+			"message": "Social posting job triggered",
+		})
+	})
+
+	admin.Get("/jobs", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{
+			"jobs": scheduler.ListJobs(),
+		})
+	})
 
 	// 404 handler
 	app.Use(func(c *fiber.Ctx) error {

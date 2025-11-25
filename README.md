@@ -244,6 +244,9 @@ docker run -p 8080:8080 --env-file .env auto-brand-api:latest
 | **Payment** | POST | `/api/v1/brands/:id/checkout` | Create payment session |
 | **Payment** | GET | `/api/v1/brands/:id/subscription` | Get subscription status |
 | **Webhooks** | POST | `/api/v1/webhooks/phajay` | Payment webhook (public) |
+| **Admin** | GET | `/api/v1/admin/jobs` | List all cron jobs |
+| **Admin** | POST | `/api/v1/admin/jobs/ai-generation/run` | Trigger AI generation |
+| **Admin** | POST | `/api/v1/admin/jobs/social-posting/run` | Trigger social posting |
 
 📖 **Full Documentation:** See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for detailed request/response examples.
 
@@ -297,9 +300,17 @@ go test ./internal/models/
 
 📄 **API Documentation:** See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for complete endpoint documentation with examples.
 
-### 📋 Phase 3: Background Jobs (Next Steps)
-- [ ] AI Generation cron (Gemini + Imagen)
-- [ ] Social posting cron (Facebook/TikTok)
+### ✅ Phase 3: Background Jobs (COMPLETE)
+- [x] **AI Service** - Google Vertex AI integration (Gemini Pro Vision)
+- [x] **Content Generation** - Automated caption, hashtag, and image description generation
+- [x] **Image Generation** - Imagen API integration structure (placeholder for now)
+- [x] **Social Poster** - Facebook, Instagram, and TikTok posting services
+- [x] **AI Generation Job** - Runs daily at 2 AM, generates content for active brands
+- [x] **Social Posting Job** - Runs every 10 minutes, posts approved content
+- [x] **Cron Scheduler** - Robust job scheduling with manual triggers
+- [x] **Admin Endpoints** - Manual job triggers for testing
+
+🤖 **Jobs Documentation:** See [PHASE3_JOBS_DOCUMENTATION.md](./PHASE3_JOBS_DOCUMENTATION.md) for complete background jobs documentation.
 
 ## 🤝 Contributing
 

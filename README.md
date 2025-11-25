@@ -213,20 +213,39 @@ docker run -p 8080:8080 --env-file .env auto-brand-api:latest
 
 ## 📚 API Documentation
 
-### Current Endpoints (Phase 1 - Foundation)
+### Available Endpoints (Phase 2 - Complete)
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/health` | Health check with database status |
-| GET | `/api/v1/` | API version info |
+| Category | Method | Endpoint | Description |
+|----------|--------|----------|-------------|
+| **Health** | GET | `/health` | Health check with database status |
+| **Info** | GET | `/api/v1/` | API version info |
+| **Auth** | POST | `/api/v1/auth/request-otp` | Send OTP to phone |
+| **Auth** | POST | `/api/v1/auth/verify-otp` | Verify OTP & get JWT tokens |
+| **Auth** | POST | `/api/v1/auth/refresh-token` | Refresh access token |
+| **Brands** | GET | `/api/v1/brands` | List user's brands |
+| **Brands** | POST | `/api/v1/brands` | Create new brand |
+| **Brands** | GET | `/api/v1/brands/:id` | Get brand details |
+| **Brands** | PUT | `/api/v1/brands/:id` | Update brand |
+| **Brands** | DELETE | `/api/v1/brands/:id` | Delete brand |
+| **Assets** | POST | `/api/v1/brands/:id/assets` | Upload brand asset |
+| **Assets** | GET | `/api/v1/brands/:id/assets` | List brand assets |
+| **Assets** | DELETE | `/api/v1/brands/:id/assets/:asset_id` | Delete asset |
+| **Posts** | GET | `/api/v1/posts` | List posts (with filters) |
+| **Posts** | POST | `/api/v1/posts` | Create new post |
+| **Posts** | GET | `/api/v1/posts/:id` | Get post details |
+| **Posts** | PUT | `/api/v1/posts/:id` | Update post |
+| **Posts** | PATCH | `/api/v1/posts/:id/approve` | Approve post |
+| **Posts** | POST | `/api/v1/posts/:id/regenerate` | Regenerate AI content |
+| **Posts** | DELETE | `/api/v1/posts/:id` | Delete post |
+| **Social** | GET | `/api/v1/brands/:id/social/:platform/connect` | Get OAuth URL |
+| **Social** | POST | `/api/v1/brands/:id/social/:platform/callback` | OAuth callback |
+| **Social** | GET | `/api/v1/brands/:id/social` | List connections |
+| **Social** | DELETE | `/api/v1/brands/:id/social/:connection_id` | Disconnect |
+| **Payment** | POST | `/api/v1/brands/:id/checkout` | Create payment session |
+| **Payment** | GET | `/api/v1/brands/:id/subscription` | Get subscription status |
+| **Webhooks** | POST | `/api/v1/webhooks/phajay` | Payment webhook (public) |
 
-### Coming in Phase 2 (APIs)
-
-- **Auth:** `/api/v1/auth/*` - Phone OTP authentication
-- **Brands:** `/api/v1/brands/*` - Brand CRUD + asset upload
-- **Social:** `/api/v1/brands/:id/social/*` - OAuth connections
-- **Posts:** `/api/v1/posts/*` - Post management
-- **Payments:** `/api/v1/brands/:id/checkout` - Phajay integration
+📖 **Full Documentation:** See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for detailed request/response examples.
 
 ## 🔐 Environment Variables
 
@@ -266,14 +285,19 @@ go test ./internal/models/
 - [x] Health check endpoint
 - [x] Configuration management
 
-### 📋 Phase 2: APIs (Next)
-- [ ] Auth API (Phone OTP with Redis)
-- [ ] Brand API (CRUD + S3 uploads)
-- [ ] Social Connect API (OAuth flow)
-- [ ] Payment API (Phajay integration)
-- [ ] Posts API (approval workflow)
+### ✅ Phase 2: Backend APIs (COMPLETE)
+- [x] **Auth API** - Phone OTP with Redis + JWT authentication
+- [x] **Brand API** - Full CRUD operations for brand management
+- [x] **Asset Upload** - S3 integration for logos and product photos (10MB limit)
+- [x] **Social Connect API** - OAuth flow structure for Facebook/TikTok
+- [x] **Payment API** - Phajay integration with webhooks
+- [x] **Posts API** - Complete workflow (create, update, approve, delete)
+- [x] **JWT Middleware** - Protected routes with Bearer token authentication
+- [x] **Token Encryption** - AES-GCM encryption for OAuth tokens
 
-### 📋 Phase 3: Background Jobs
+📄 **API Documentation:** See [API_DOCUMENTATION.md](./API_DOCUMENTATION.md) for complete endpoint documentation with examples.
+
+### 📋 Phase 3: Background Jobs (Next Steps)
 - [ ] AI Generation cron (Gemini + Imagen)
 - [ ] Social posting cron (Facebook/TikTok)
 

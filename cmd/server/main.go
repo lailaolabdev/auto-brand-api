@@ -9,6 +9,9 @@ import (
 
 	"github.com/digital-artisan/auto-brand-api/internal/config"
 	"github.com/digital-artisan/auto-brand-api/internal/database"
+	"github.com/digital-artisan/auto-brand-api/internal/handlers"
+	"github.com/digital-artisan/auto-brand-api/internal/middleware"
+	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/logger"
@@ -33,10 +36,31 @@ func main() {
 		log.Fatalf("❌ Failed to run migrations: %v", err)
 	}
 
+	// Initialize Redis
+	if err := services.InitRedis(cfg.RedisURL); err != nil {
+		log.Fatalf("❌ Failed to connect to Redis: %v", err)
+	}
+	defer services.CloseRedis()
+
+	// Initialize S3 service
+	s3Service, err := services.NewS3Service(
+		cfg.S3AccessKey,
+		cfg.S3SecretKey,
+		cfg.S3Bucket,
+		cfg.S3Region,
+	)
+	if err != nil {
+		log.Printf("⚠️ S3 initialization failed: %v", err)
+	}
+
+	// Initialize SMS service
+	smsService := services.NewSMSService(cfg.SMSAPIKey)
+
 	// Initialize Fiber app
 	app := fiber.New(fiber.Config{
 		AppName:      "Digital Artisan API",
 		ErrorHandler: customErrorHandler,
+		BodyLimit:    10 * 1024 * 1024, // 10MB for file uploads
 	})
 
 	// Middleware
@@ -51,7 +75,7 @@ func main() {
 	}))
 
 	// Routes
-	setupRoutes(app)
+	setupRoutes(app, cfg, s3Service, smsService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -68,6 +92,7 @@ func main() {
 	log.Printf("🚀 Server starting on port %s", port)
 	log.Printf("📝 Environment: %s", cfg.Env)
 	log.Printf("🌐 Health check: http://localhost:%s/health", port)
+	log.Printf("📚 API Base: http://localhost:%s/api/v1", port)
 
 	if err := app.Listen(":" + port); err != nil {
 		log.Fatalf("❌ Failed to start server: %v", err)
@@ -75,7 +100,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -83,13 +108,72 @@ func setupRoutes(app *fiber.App) {
 	api := app.Group("/api")
 	v1 := api.Group("/v1")
 
-	// Placeholder for future routes
+	// Welcome endpoint
 	v1.Get("/", func(c *fiber.Ctx) error {
 		return c.JSON(fiber.Map{
 			"message": "Digital Artisan API v1",
 			"status":  "ready",
+			"version": "1.0.0",
 		})
 	})
+
+	// Initialize handlers
+	authHandler := handlers.NewAuthHandler(cfg.JWTSecret, cfg.JWTExpiry, cfg.RefreshExpiry, smsService)
+	brandHandler := handlers.NewBrandHandler()
+	assetHandler := handlers.NewAssetHandler(s3Service)
+	postHandler := handlers.NewPostHandler()
+	socialHandler := handlers.NewSocialHandler(cfg.JWTSecret) // Using JWT secret for encryption
+	paymentHandler := handlers.NewPaymentHandler(cfg.PhajayAPIKey, cfg.PhajayAPISecret, cfg.PhajayWebhookSecret)
+
+	// Auth middleware
+	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
+
+	// --- Public Routes ---
+
+	// Auth endpoints
+	auth := v1.Group("/auth")
+	auth.Post("/request-otp", authHandler.RequestOTP)
+	auth.Post("/verify-otp", authHandler.VerifyOTP)
+	auth.Post("/refresh-token", authHandler.RefreshToken)
+
+	// Webhooks (public)
+	webhooks := v1.Group("/webhooks")
+	webhooks.Post("/phajay", paymentHandler.PhajayWebhook)
+
+	// --- Protected Routes (require authentication) ---
+
+	// Brand endpoints
+	brands := v1.Group("/brands", authMiddleware)
+	brands.Get("/", brandHandler.ListBrands)
+	brands.Post("/", brandHandler.CreateBrand)
+	brands.Get("/:id", brandHandler.GetBrand)
+	brands.Put("/:id", brandHandler.UpdateBrand)
+	brands.Delete("/:id", brandHandler.DeleteBrand)
+
+	// Brand assets endpoints
+	brands.Post("/:id/assets", assetHandler.UploadAsset)
+	brands.Get("/:id/assets", assetHandler.ListAssets)
+	brands.Delete("/:id/assets/:asset_id", assetHandler.DeleteAsset)
+
+	// Social connection endpoints
+	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)
+	brands.Post("/:id/social/:platform/callback", socialHandler.HandleCallback)
+	brands.Get("/:id/social", socialHandler.ListConnections)
+	brands.Delete("/:id/social/:connection_id", socialHandler.DisconnectAccount)
+
+	// Payment endpoints
+	brands.Post("/:id/checkout", paymentHandler.CreateCheckout)
+	brands.Get("/:id/subscription", paymentHandler.GetSubscriptionStatus)
+
+	// Post endpoints
+	posts := v1.Group("/posts", authMiddleware)
+	posts.Get("/", postHandler.ListPosts)
+	posts.Post("/", postHandler.CreatePost)
+	posts.Get("/:id", postHandler.GetPost)
+	posts.Put("/:id", postHandler.UpdatePost)
+	posts.Patch("/:id/approve", postHandler.ApprovePost)
+	posts.Post("/:id/regenerate", postHandler.RegeneratePost)
+	posts.Delete("/:id", postHandler.DeletePost)
 
 	// 404 handler
 	app.Use(func(c *fiber.Ctx) error {

@@ -235,8 +235,10 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Post endpoints
 	posts := v1.Group("/posts", authMiddleware)
-	posts.Get("/", postHandler.ListPosts)
+	posts.Get("/", postHandler.ListPosts) // Supports ?content_plan_id=uuid filter
 	posts.Post("/", postHandler.CreatePost)
+	posts.Post("/bulk-approve", postHandler.BulkApprovePosts) // Bulk approve multiple posts
+	posts.Post("/bulk-delete", postHandler.BulkDeletePosts)   // Bulk delete multiple posts
 	posts.Get("/:id", postHandler.GetPost)
 	posts.Put("/:id", postHandler.UpdatePost)
 	posts.Patch("/:id/approve", postHandler.ApprovePost)
@@ -245,9 +247,13 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Content plan endpoints (access by plan_id)
 	contentPlans := v1.Group("/content-plans", authMiddleware)
-	contentPlans.Get("/:plan_id", contentPlanHandler.GetContentPlan)       // Get specific plan
-	contentPlans.Get("/:plan_id/posts", contentPlanHandler.GetPlanPosts)   // Get all posts in plan
-	contentPlans.Delete("/:plan_id", contentPlanHandler.DeleteContentPlan) // Delete plan and posts
+	contentPlans.Get("/:plan_id", contentPlanHandler.GetContentPlan)           // Get specific plan
+	contentPlans.Put("/:plan_id", contentPlanHandler.UpdateContentPlan)        // Update plan metadata
+	contentPlans.Get("/:plan_id/posts", contentPlanHandler.GetPlanPosts)       // Get all posts in plan
+	contentPlans.Patch("/:plan_id/pause", contentPlanHandler.PausePlan)        // Pause plan
+	contentPlans.Patch("/:plan_id/resume", contentPlanHandler.ResumePlan)      // Resume plan
+	contentPlans.Post("/:plan_id/duplicate", contentPlanHandler.DuplicatePlan) // Duplicate plan
+	contentPlans.Delete("/:plan_id", contentPlanHandler.DeleteContentPlan)     // Delete plan and posts
 
 	// --- Admin/Testing Routes (Protected) ---
 	admin := v1.Group("/admin", authMiddleware)

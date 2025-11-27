@@ -1269,8 +1269,9 @@ Get all posts for authenticated user.
 
 **Query Parameters:**
 - `brand_id` (optional) - Filter by brand UUID
-- `status` (optional) - Filter by status: "draft", "approved", "posted", "failed"
+- `status` (optional) - Filter by status: "draft", "approved", "posted", "failed", "paused"
 - `platform` (optional) - Filter by platform: "facebook", "instagram", "tiktok"
+- `content_plan_id` (optional) - Filter by content plan UUID ⭐ **NEW**
 
 **Examples:**
 ```bash
@@ -1285,6 +1286,9 @@ GET /posts?brand_id=550e8400-e29b-41d4-a716-446655440000
 
 # Get approved Facebook posts
 GET /posts?status=approved&platform=facebook
+
+# ⭐ NEW: Get all posts from a specific content plan
+GET /posts?content_plan_id=plan-uuid
 ```
 
 **Headers:**
@@ -1653,6 +1657,131 @@ if (response.status === 204) {
 
 ---
 
+### Bulk Approve Posts ⭐ **NEW**
+
+Approve multiple posts at once.
+
+**Endpoint:** `POST /posts/bulk-approve`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "post_ids": [
+    "post-uuid-1",
+    "post-uuid-2",
+    "post-uuid-3"
+  ]
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "success": ["post-uuid-1", "post-uuid-3"],
+  "failed": ["post-uuid-2"],
+  "total": 3,
+  "approved": 2
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/posts/bulk-approve', {
+  method: 'POST',
+  body: JSON.stringify({
+    post_ids: selectedPostIds
+  })
+});
+const result = await response.json();
+console.log(`✅ Approved ${result.approved}/${result.total} posts`);
+```
+
+**Behavior:**
+- Only draft posts can be approved
+- Posts are approved individually
+- Failed posts are reported in response
+- Partial success is allowed (some succeed, some fail)
+
+**Common Failure Reasons:**
+- Post not found
+- Access denied (not your post)
+- Post not in draft status
+- Invalid UUID format
+
+**Errors:**
+- `400` - Invalid request body or empty post_ids
+- `401` - Unauthorized
+
+---
+
+### Bulk Delete Posts ⭐ **NEW**
+
+Delete multiple posts at once.
+
+**Endpoint:** `POST /posts/bulk-delete`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "post_ids": [
+    "post-uuid-1",
+    "post-uuid-2",
+    "post-uuid-3"
+  ]
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "success": ["post-uuid-1", "post-uuid-2", "post-uuid-3"],
+  "failed": [],
+  "total": 3,
+  "deleted": 3
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/posts/bulk-delete', {
+  method: 'POST',
+  body: JSON.stringify({
+    post_ids: selectedPostIds
+  })
+});
+const result = await response.json();
+console.log(`✅ Deleted ${result.deleted}/${result.total} posts`);
+if (result.failed.length > 0) {
+  console.log(`⚠️ Failed to delete: ${result.failed.join(', ')}`);
+}
+```
+
+**Behavior:**
+- Posts can be deleted in any status
+- Posts are deleted individually
+- Failed deletions are reported in response
+- Partial success is allowed
+
+**Warning:** Bulk deletion is permanent and cannot be undone!
+
+**Errors:**
+- `400` - Invalid request body or empty post_ids
+- `401` - Unauthorized
+
+---
+
 ## Content Plans
 
 ### 🎨 AI-Powered Marketing Consultant
@@ -2000,6 +2129,249 @@ data.forEach(post => {
 - `401` - Unauthorized
 - `404` - Plan not found
 - `500` - Failed to fetch posts
+
+---
+
+### Update Content Plan ⭐ **NEW**
+
+Update metadata for an existing content plan.
+
+**Endpoint:** `PUT /content-plans/:plan_id`
+
+**Parameters:**
+- `:plan_id` - Plan UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "name": "Holiday Campaign 2025",
+  "target_audience": "Updated target audience",
+  "goals": ["drive_sales", "increase_engagement"],
+  "content_themes": ["promotional", "holiday_specials"]
+}
+```
+
+**All fields are optional** - only include fields you want to update.
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "plan-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Holiday Campaign 2025",
+  "goals": ["drive_sales", "increase_engagement"],
+  "content_themes": ["promotional", "holiday_specials"],
+  "target_audience": "Updated target audience",
+  "duration": "1_month",
+  "posts_count": 30,
+  "status": "completed",
+  "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T15:00:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/content-plans/${planId}`, {
+  method: 'PUT',
+  body: JSON.stringify({ name: 'Holiday Campaign 2025' })
+});
+const plan = await response.json();
+console.log(plan.updated_at); // ✅ See latest timestamp
+```
+
+**Use Cases:**
+- Add custom name to organize plans
+- Update target audience description
+- Modify goals or themes for reference
+
+**Note:** This updates plan metadata only, not the generated posts.
+
+**Errors:**
+- `400` - Invalid plan ID or no fields to update
+- `401` - Unauthorized
+- `404` - Plan not found
+- `500` - Failed to update plan
+
+---
+
+### Pause Content Plan ⭐ **NEW**
+
+Pause a content plan and its posts.
+
+**Endpoint:** `PATCH /content-plans/:plan_id/pause`
+
+**Parameters:**
+- `:plan_id` - Plan UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "message": "Plan paused successfully",
+  "plan_id": "plan-uuid",
+  "posts_affected": 25
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/content-plans/${planId}/pause`, {
+  method: 'PATCH'
+});
+const result = await response.json();
+console.log(`✅ Paused plan - ${result.posts_affected} posts affected`);
+```
+
+**Behavior:**
+- Plan status changes to "paused"
+- All draft and approved posts change to "paused" status
+- Paused posts will not be published automatically
+- Posted posts are not affected
+
+**Use Cases:**
+- Temporarily stop content campaign
+- Hold posts for review
+- Adjust strategy before continuing
+
+**Errors:**
+- `400` - Invalid plan ID
+- `401` - Unauthorized
+- `404` - Plan not found
+- `500` - Failed to pause plan
+
+---
+
+### Resume Content Plan ⭐ **NEW**
+
+Resume a paused content plan.
+
+**Endpoint:** `PATCH /content-plans/:plan_id/resume`
+
+**Parameters:**
+- `:plan_id` - Plan UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "message": "Plan resumed successfully",
+  "plan_id": "plan-uuid",
+  "posts_affected": 25
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/content-plans/${planId}/resume`, {
+  method: 'PATCH'
+});
+const result = await response.json();
+console.log(`✅ Resumed plan - ${result.posts_affected} posts back to draft`);
+```
+
+**Behavior:**
+- Plan status changes to "completed"
+- All paused posts change back to "draft" status
+- Posts can now be approved and published
+- Schedule times remain unchanged
+
+**Use Cases:**
+- Continue paused campaign
+- Resume after strategy adjustment
+- Restart content flow
+
+**Errors:**
+- `400` - Invalid plan ID
+- `401` - Unauthorized
+- `404` - Plan not found
+- `500` - Failed to resume plan
+
+---
+
+### Duplicate Content Plan ⭐ **NEW**
+
+Create a copy of an existing content plan with all posts.
+
+**Endpoint:** `POST /content-plans/:plan_id/duplicate`
+
+**Parameters:**
+- `:plan_id` - Plan UUID to duplicate
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `201 Created`
+```json
+{
+  "message": "Plan duplicated successfully",
+  "original_plan_id": "plan-uuid-1",
+  "new_plan_id": "plan-uuid-2",
+  "posts_duplicated": 30,
+  "new_plan": {
+    "id": "plan-uuid-2",
+    "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+    "goals": ["increase_awareness", "drive_sales"],
+    "content_themes": ["product_highlights", "tips"],
+    "duration": "1_month",
+    "posts_count": 30,
+    "start_date": "2025-12-01T00:00:00Z",
+    "end_date": "2025-12-31T23:59:59Z",
+    "status": "completed",
+    "created_at": "2025-11-27T15:30:00Z"
+  }
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/content-plans/${planId}/duplicate`, {
+  method: 'POST'
+});
+const result = await response.json();
+console.log(`✅ Duplicated plan: ${result.new_plan_id}`);
+console.log(`📝 ${result.posts_duplicated} posts created`);
+```
+
+**Behavior:**
+- Creates exact copy of plan with new UUID
+- Copies all posts with new UUIDs
+- New posts start as "draft" status
+- Scheduled times are adjusted based on new start date
+- New plan starts immediately (today)
+- Duration remains the same as original
+
+**Time Adjustment Example:**
+- Original plan: Start Nov 1, post scheduled Nov 5 (4 days after start)
+- Duplicated plan: Start Dec 1, same post scheduled Dec 5 (4 days after start)
+
+**Use Cases:**
+- Repeat successful campaigns
+- Create template from existing plan
+- Test variations of content strategy
+- Run same campaign for different time periods
+
+**Errors:**
+- `400` - Invalid plan ID
+- `401` - Unauthorized
+- `404` - Plan not found
+- `500` - Failed to duplicate plan
 
 ---
 
@@ -2749,6 +3121,33 @@ curl http://localhost:8080/api/v1/content-plans/PLAN_ID/posts \
 
 # Response: { "data": [...30 posts], "count": 30 }
 # All posts have AI-generated captions with product details!
+
+# 14. ⭐ NEW! Filter posts by content plan
+curl "http://localhost:8080/api/v1/posts?content_plan_id=PLAN_ID" \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response: Only posts from that specific plan
+
+# 15. ⭐ NEW! Bulk approve multiple posts
+curl -X POST http://localhost:8080/api/v1/posts/bulk-approve \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"post_ids": ["post-1", "post-2", "post-3"]}'
+
+# Response: { "success": [...], "failed": [...], "total": 3, "approved": 2 }
+
+# 16. ⭐ NEW! Pause a content plan
+curl -X PATCH http://localhost:8080/api/v1/content-plans/PLAN_ID/pause \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response: { "message": "Plan paused", "posts_affected": 25 }
+
+# 17. ⭐ NEW! Duplicate a successful plan
+curl -X POST http://localhost:8080/api/v1/content-plans/PLAN_ID/duplicate \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response: { "new_plan_id": "new-uuid", "posts_duplicated": 30 }
+# Creates exact copy with new schedule!
 ```
 
 ### Frontend Integration Examples
@@ -2818,6 +3217,34 @@ const createPost = async (postData) => {
 ---
 
 ## 📝 Changelog
+
+### ✨ Version 2.3.0 - Advanced Plan & Post Management
+
+**NEW FEATURES: Plan & Post Operations**
+- 📝 Update plan metadata (name, audience, goals, themes)
+- ⏸️ Pause/Resume content plans
+- 📋 Duplicate existing plans (with posts!)
+- ✅ Bulk approve multiple posts at once
+- 🗑️ Bulk delete multiple posts at once
+- 🔍 Filter posts by content plan ID
+
+**New Endpoints:**
+- `PUT /content-plans/:plan_id` - Update plan metadata
+- `PATCH /content-plans/:plan_id/pause` - Pause plan
+- `PATCH /content-plans/:plan_id/resume` - Resume plan
+- `POST /content-plans/:plan_id/duplicate` - Duplicate plan
+- `POST /posts/bulk-approve` - Bulk approve posts
+- `POST /posts/bulk-delete` - Bulk delete posts
+- `GET /posts?content_plan_id=uuid` - Filter posts by plan
+
+**Use Cases:**
+- Name and organize your content plans
+- Pause campaigns temporarily
+- Duplicate successful campaigns
+- Manage posts in bulk for efficiency
+- Filter and review plan-specific posts
+
+---
 
 ### ✨ Version 2.2.0 - Product Catalog Management
 
@@ -2904,6 +3331,6 @@ const createPost = async (postData) => {
 ---
 
 **Last Updated:** 2025-11-27  
-**Version:** 2.2.0 - Product Catalog & AI Integration  
+**Version:** 2.3.0 - Advanced Plan & Post Management  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Product management + AI-powered content planning 🛍️🎨
+**NEW:** Bulk operations, plan pause/resume/duplicate, product catalog 🎯📋🛍️

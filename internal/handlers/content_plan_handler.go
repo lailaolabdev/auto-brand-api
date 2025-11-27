@@ -13,6 +13,7 @@ import (
 	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 )
 
 // ContentPlanHandler handles content plan operations
@@ -384,4 +385,316 @@ func (h *ContentPlanHandler) DeleteContentPlan(c *fiber.Ctx) error {
 
 	// Return 204 No Content (REST standard)
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// UpdateContentPlanRequest represents the request to update a content plan
+type UpdateContentPlanRequest struct {
+	Name           *string  `json:"name"`            // Custom plan name
+	TargetAudience *string  `json:"target_audience"` // Update target audience
+	Goals          []string `json:"goals"`           // Update goals
+	ContentThemes  []string `json:"content_themes"`  // Update themes
+}
+
+// UpdateContentPlan updates metadata for an existing content plan
+func (h *ContentPlanHandler) UpdateContentPlan(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONTENT_PLAN] UpdateContentPlan - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] UpdateContentPlan - Failed to get user ID: %v", err)
+		return err
+	}
+
+	planID := c.Params("plan_id")
+	planUUID, err := uuid.Parse(planID)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] UpdateContentPlan - Invalid plan ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid plan ID format",
+		})
+	}
+
+	var req UpdateContentPlanRequest
+	if err := c.BodyParser(&req); err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] UpdateContentPlan - Failed to parse body: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify plan ownership
+	var plan models.ContentPlan
+	if err := db.Where("id = ? AND user_id = ?", planUUID, userID).First(&plan).Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] UpdateContentPlan - Plan not found: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Content plan not found",
+		})
+	}
+
+	// Update fields (only if provided)
+	updates := make(map[string]interface{})
+	if req.Name != nil {
+		updates["name"] = *req.Name
+	}
+	if req.TargetAudience != nil {
+		updates["target_audience"] = *req.TargetAudience
+	}
+	if len(req.Goals) > 0 {
+		goalsJSON, _ := json.Marshal(req.Goals)
+		updates["goals"] = datatypes.JSON(goalsJSON)
+	}
+	if len(req.ContentThemes) > 0 {
+		themesJSON, _ := json.Marshal(req.ContentThemes)
+		updates["content_themes"] = datatypes.JSON(themesJSON)
+	}
+
+	if len(updates) == 0 {
+		log.Printf("⚠️ [CONTENT_PLAN] UpdateContentPlan - No fields to update")
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "No fields to update",
+		})
+	}
+
+	if err := db.Model(&plan).Updates(updates).Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] UpdateContentPlan - Failed to update: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to update content plan",
+		})
+	}
+
+	// Fetch updated plan
+	if err := db.Preload("Brand").First(&plan, planUUID).Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] UpdateContentPlan - Failed to fetch updated plan: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to fetch updated plan",
+		})
+	}
+
+	log.Printf("✅ [CONTENT_PLAN] UpdateContentPlan - Plan %s updated", planID)
+	return c.JSON(plan)
+}
+
+// PausePlan pauses a content plan (sets all draft posts to paused status)
+func (h *ContentPlanHandler) PausePlan(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONTENT_PLAN] PausePlan - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] PausePlan - Failed to get user ID: %v", err)
+		return err
+	}
+
+	planID := c.Params("plan_id")
+	planUUID, err := uuid.Parse(planID)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] PausePlan - Invalid plan ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid plan ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify plan ownership
+	var plan models.ContentPlan
+	if err := db.Where("id = ? AND user_id = ?", planUUID, userID).First(&plan).Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] PausePlan - Plan not found: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Content plan not found",
+		})
+	}
+
+	// Update plan status
+	if err := db.Model(&plan).Update("status", "paused").Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] PausePlan - Failed to pause plan: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to pause plan",
+		})
+	}
+
+	// Pause all draft and approved posts in this plan
+	result := db.Model(&models.Post{}).
+		Where("content_plan_id = ? AND status IN ?", planUUID, []string{"draft", "approved"}).
+		Update("status", "paused")
+
+	if result.Error != nil {
+		log.Printf("⚠️ [CONTENT_PLAN] PausePlan - Failed to pause posts: %v", result.Error)
+	}
+
+	log.Printf("✅ [CONTENT_PLAN] PausePlan - Plan %s paused (%d posts affected)", planID, result.RowsAffected)
+
+	return c.JSON(fiber.Map{
+		"message":        "Plan paused successfully",
+		"plan_id":        planID,
+		"posts_affected": result.RowsAffected,
+	})
+}
+
+// ResumePlan resumes a paused content plan (sets paused posts back to draft)
+func (h *ContentPlanHandler) ResumePlan(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONTENT_PLAN] ResumePlan - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] ResumePlan - Failed to get user ID: %v", err)
+		return err
+	}
+
+	planID := c.Params("plan_id")
+	planUUID, err := uuid.Parse(planID)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] ResumePlan - Invalid plan ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid plan ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify plan ownership
+	var plan models.ContentPlan
+	if err := db.Where("id = ? AND user_id = ?", planUUID, userID).First(&plan).Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] ResumePlan - Plan not found: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Content plan not found",
+		})
+	}
+
+	// Update plan status
+	if err := db.Model(&plan).Update("status", "completed").Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] ResumePlan - Failed to resume plan: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to resume plan",
+		})
+	}
+
+	// Resume all paused posts (set back to draft)
+	result := db.Model(&models.Post{}).
+		Where("content_plan_id = ? AND status = ?", planUUID, "paused").
+		Update("status", "draft")
+
+	if result.Error != nil {
+		log.Printf("⚠️ [CONTENT_PLAN] ResumePlan - Failed to resume posts: %v", result.Error)
+	}
+
+	log.Printf("✅ [CONTENT_PLAN] ResumePlan - Plan %s resumed (%d posts affected)", planID, result.RowsAffected)
+
+	return c.JSON(fiber.Map{
+		"message":        "Plan resumed successfully",
+		"plan_id":        planID,
+		"posts_affected": result.RowsAffected,
+	})
+}
+
+// DuplicatePlan creates a copy of an existing content plan
+func (h *ContentPlanHandler) DuplicatePlan(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONTENT_PLAN] DuplicatePlan - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] DuplicatePlan - Failed to get user ID: %v", err)
+		return err
+	}
+
+	planID := c.Params("plan_id")
+	planUUID, err := uuid.Parse(planID)
+	if err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] DuplicatePlan - Invalid plan ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid plan ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Fetch original plan with posts
+	var originalPlan models.ContentPlan
+	if err := db.Preload("Posts").Where("id = ? AND user_id = ?", planUUID, userID).First(&originalPlan).Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] DuplicatePlan - Plan not found: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Content plan not found",
+		})
+	}
+
+	// Create new plan (copy of original)
+	newPlan := models.ContentPlan{
+		ID:             uuid.New(),
+		BrandID:        originalPlan.BrandID,
+		UserID:         originalPlan.UserID,
+		Goals:          originalPlan.Goals,
+		ContentThemes:  originalPlan.ContentThemes,
+		TargetAudience: originalPlan.TargetAudience,
+		PostingTimes:   originalPlan.PostingTimes,
+		Duration:       originalPlan.Duration,
+		PostsCount:     originalPlan.PostsCount,
+		StartDate:      time.Now().UTC(),
+		EndDate:        calculateNewEndDate(originalPlan.Duration),
+		Status:         "completed", // Mark as completed (posts are drafts)
+		ContentMix:     originalPlan.ContentMix,
+	}
+
+	if err := db.Create(&newPlan).Error; err != nil {
+		log.Printf("🔴 [CONTENT_PLAN] DuplicatePlan - Failed to create plan: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to duplicate plan",
+		})
+	}
+
+	// Duplicate posts
+	duplicatedPosts := 0
+	for _, originalPost := range originalPlan.Posts {
+		newPost := models.Post{
+			ID:             uuid.New(),
+			BrandID:        originalPost.BrandID,
+			ContentPlanID:  &newPlan.ID,
+			Theme:          originalPost.Theme,
+			AutoGenerated:  originalPost.AutoGenerated,
+			ScheduledTime:  calculateNewScheduledTime(originalPost.ScheduledTime, originalPlan.StartDate, newPlan.StartDate),
+			Status:         "draft", // All duplicated posts start as draft
+			ImageURL:       originalPost.ImageURL,
+			Caption:        originalPost.Caption,
+			PlatformTarget: originalPost.PlatformTarget,
+		}
+
+		if err := db.Create(&newPost).Error; err != nil {
+			log.Printf("⚠️ [CONTENT_PLAN] DuplicatePlan - Failed to duplicate post: %v", err)
+			continue
+		}
+		duplicatedPosts++
+	}
+
+	log.Printf("✅ [CONTENT_PLAN] DuplicatePlan - Plan duplicated: %s -> %s (%d posts)", planID, newPlan.ID, duplicatedPosts)
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"message":          "Plan duplicated successfully",
+		"original_plan_id": planID,
+		"new_plan_id":      newPlan.ID.String(),
+		"posts_duplicated": duplicatedPosts,
+		"new_plan":         newPlan,
+	})
+}
+
+// Helper function to calculate new end date based on duration
+func calculateNewEndDate(duration string) time.Time {
+	startDate := time.Now().UTC()
+	switch duration {
+	case "7_days":
+		return startDate.AddDate(0, 0, 6).Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+	case "1_month":
+		return startDate.AddDate(0, 1, -1).Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+	case "3_months":
+		return startDate.AddDate(0, 3, -1).Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+	case "6_months":
+		return startDate.AddDate(0, 6, -1).Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+	default:
+		return startDate.AddDate(0, 1, -1).Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+	}
+}
+
+// Helper function to calculate new scheduled time (offset from original plan start to new plan start)
+func calculateNewScheduledTime(originalScheduledTime, originalPlanStart, newPlanStart time.Time) time.Time {
+	offset := originalScheduledTime.Sub(originalPlanStart)
+	return newPlanStart.Add(offset)
 }

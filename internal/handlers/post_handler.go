@@ -47,13 +47,14 @@ func (h *PostHandler) ListPosts(c *fiber.Ctx) error {
 		return err
 	}
 
-	log.Printf("🔵 [POST] ListPosts - User ID: %s, Filters: brand_id=%s, status=%s, platform=%s",
-		userID, c.Query("brand_id"), c.Query("status"), c.Query("platform"))
+	log.Printf("🔵 [POST] ListPosts - User ID: %s, Filters: brand_id=%s, status=%s, platform=%s, content_plan_id=%s",
+		userID, c.Query("brand_id"), c.Query("status"), c.Query("platform"), c.Query("content_plan_id"))
 
 	// Optional filters
 	brandID := c.Query("brand_id")
 	status := c.Query("status")
 	platform := c.Query("platform")
+	contentPlanID := c.Query("content_plan_id")
 
 	db := database.GetDB()
 	query := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
@@ -68,6 +69,9 @@ func (h *PostHandler) ListPosts(c *fiber.Ctx) error {
 	}
 	if platform != "" {
 		query = query.Where("posts.platform_target = ?", platform)
+	}
+	if contentPlanID != "" {
+		query = query.Where("posts.content_plan_id = ?", contentPlanID)
 	}
 
 	var posts []models.Post
@@ -453,4 +457,169 @@ func (h *PostHandler) DeletePost(c *fiber.Ctx) error {
 
 	// Return 204 No Content (REST standard for successful deletion)
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// BulkApproveRequest represents request to approve multiple posts
+type BulkApproveRequest struct {
+	PostIDs []string `json:"post_ids" validate:"required"`
+}
+
+// BulkApproveResponse represents the response for bulk approve
+type BulkApproveResponse struct {
+	Success  []string `json:"success"`  // IDs of successfully approved posts
+	Failed   []string `json:"failed"`   // IDs of posts that failed to approve
+	Total    int      `json:"total"`    // Total posts requested
+	Approved int      `json:"approved"` // Number successfully approved
+}
+
+// BulkApprovePosts approves multiple posts at once
+func (h *PostHandler) BulkApprovePosts(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] BulkApprovePosts - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [POST] BulkApprovePosts - Failed to get user ID: %v", err)
+		return err
+	}
+
+	var req BulkApproveRequest
+	if err := c.BodyParser(&req); err != nil {
+		log.Printf("🔴 [POST] BulkApprovePosts - Failed to parse body: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	if len(req.PostIDs) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "post_ids cannot be empty",
+		})
+	}
+
+	db := database.GetDB()
+	response := BulkApproveResponse{
+		Success:  []string{},
+		Failed:   []string{},
+		Total:    len(req.PostIDs),
+		Approved: 0,
+	}
+
+	// Process each post
+	for _, postIDStr := range req.PostIDs {
+		postUUID, err := uuid.Parse(postIDStr)
+		if err != nil {
+			log.Printf("⚠️ [POST] BulkApprovePosts - Invalid post ID '%s': %v", postIDStr, err)
+			response.Failed = append(response.Failed, postIDStr)
+			continue
+		}
+
+		var post models.Post
+		// Verify ownership through brand
+		if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+			Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+			First(&post).Error; err != nil {
+			log.Printf("⚠️ [POST] BulkApprovePosts - Post %s not found or access denied", postIDStr)
+			response.Failed = append(response.Failed, postIDStr)
+			continue
+		}
+
+		// Check if post is in draft status
+		if post.Status != "draft" {
+			log.Printf("⚠️ [POST] BulkApprovePosts - Post %s is not in draft status (current: %s)", postIDStr, post.Status)
+			response.Failed = append(response.Failed, postIDStr)
+			continue
+		}
+
+		// Update to approved
+		if err := db.Model(&post).Update("status", "approved").Error; err != nil {
+			log.Printf("🔴 [POST] BulkApprovePosts - Failed to approve post %s: %v", postIDStr, err)
+			response.Failed = append(response.Failed, postIDStr)
+			continue
+		}
+
+		response.Success = append(response.Success, postIDStr)
+		response.Approved++
+	}
+
+	log.Printf("✅ [POST] BulkApprovePosts - Approved %d/%d posts", response.Approved, response.Total)
+	return c.JSON(response)
+}
+
+// BulkDeleteRequest represents request to delete multiple posts
+type BulkDeleteRequest struct {
+	PostIDs []string `json:"post_ids" validate:"required"`
+}
+
+// BulkDeleteResponse represents the response for bulk delete
+type BulkDeleteResponse struct {
+	Success []string `json:"success"` // IDs of successfully deleted posts
+	Failed  []string `json:"failed"`  // IDs of posts that failed to delete
+	Total   int      `json:"total"`   // Total posts requested
+	Deleted int      `json:"deleted"` // Number successfully deleted
+}
+
+// BulkDeletePosts deletes multiple posts at once
+func (h *PostHandler) BulkDeletePosts(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] BulkDeletePosts - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [POST] BulkDeletePosts - Failed to get user ID: %v", err)
+		return err
+	}
+
+	var req BulkDeleteRequest
+	if err := c.BodyParser(&req); err != nil {
+		log.Printf("🔴 [POST] BulkDeletePosts - Failed to parse body: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	if len(req.PostIDs) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "post_ids cannot be empty",
+		})
+	}
+
+	db := database.GetDB()
+	response := BulkDeleteResponse{
+		Success: []string{},
+		Failed:  []string{},
+		Total:   len(req.PostIDs),
+		Deleted: 0,
+	}
+
+	// Process each post
+	for _, postIDStr := range req.PostIDs {
+		postUUID, err := uuid.Parse(postIDStr)
+		if err != nil {
+			log.Printf("⚠️ [POST] BulkDeletePosts - Invalid post ID '%s': %v", postIDStr, err)
+			response.Failed = append(response.Failed, postIDStr)
+			continue
+		}
+
+		var post models.Post
+		// Verify ownership through brand
+		if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+			Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+			First(&post).Error; err != nil {
+			log.Printf("⚠️ [POST] BulkDeletePosts - Post %s not found or access denied", postIDStr)
+			response.Failed = append(response.Failed, postIDStr)
+			continue
+		}
+
+		// Delete the post
+		if err := db.Delete(&post).Error; err != nil {
+			log.Printf("🔴 [POST] BulkDeletePosts - Failed to delete post %s: %v", postIDStr, err)
+			response.Failed = append(response.Failed, postIDStr)
+			continue
+		}
+
+		response.Success = append(response.Success, postIDStr)
+		response.Deleted++
+	}
+
+	log.Printf("✅ [POST] BulkDeletePosts - Deleted %d/%d posts", response.Deleted, response.Total)
+	return c.JSON(response)
 }

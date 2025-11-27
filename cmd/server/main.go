@@ -58,7 +58,7 @@ func main() {
 	smsService := services.NewSMSService(cfg.SMSAPIKey)
 
 	// Initialize AI service
-	aiService, err := services.NewAIService(cfg.GCPProjectID, "us-central1")
+	aiService, err := services.NewAIService(cfg.GeminiAPIKey)
 	if err != nil {
 		log.Printf("⚠️ AI service initialization failed: %v", err)
 	}
@@ -151,7 +151,17 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	})
 
 	// Initialize handlers
-	authHandler := handlers.NewAuthHandler(cfg.JWTSecret, cfg.JWTExpiry, cfg.RefreshExpiry, smsService)
+	authHandler := handlers.NewAuthHandler(
+		cfg.JWTSecret,
+		cfg.JWTExpiry,
+		cfg.RefreshExpiry,
+		smsService,
+		cfg.Security.OTPExpiryMinutes,
+		cfg.Security.OTPMaxAttempts,
+		cfg.Security.OTPRateLimitCount,
+		cfg.Security.OTPRateLimitHours,
+		cfg.Security.EnableRateLimiting,
+	)
 	brandHandler := handlers.NewBrandHandler()
 	assetHandler := handlers.NewAssetHandler(s3Service)
 	postHandler := handlers.NewPostHandler()

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
@@ -25,13 +26,19 @@ func NewAssetHandler(s3Service *services.S3Service) *AssetHandler {
 
 // UploadAsset uploads a brand asset (logo or product photo)
 func (h *AssetHandler) UploadAsset(c *fiber.Ctx) error {
+	log.Printf("🔵 [ASSET] UploadAsset - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
+		log.Printf("🔴 [ASSET] UploadAsset - Failed to get user ID: %v", err)
 		return err
 	}
 
 	brandID := c.Params("id")
+	log.Printf("🔵 [ASSET] UploadAsset - Brand ID from params: '%s', User ID: %s", brandID, userID)
+
 	if brandID == "" {
+		log.Printf("🔴 [ASSET] UploadAsset - Brand ID is empty")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand ID is required",
 		})
@@ -40,8 +47,9 @@ func (h *AssetHandler) UploadAsset(c *fiber.Ctx) error {
 	// Verify brand ownership
 	brandUUID, err := uuid.Parse(brandID)
 	if err != nil {
+		log.Printf("🔴 [ASSET] UploadAsset - Invalid brand ID format: '%s', error: %v", brandID, err)
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid brand ID",
+			"error": fmt.Sprintf("Invalid brand ID format: '%s'. Expected UUID format.", brandID),
 		})
 	}
 
@@ -120,13 +128,19 @@ func (h *AssetHandler) UploadAsset(c *fiber.Ctx) error {
 
 // ListAssets returns all assets for a brand
 func (h *AssetHandler) ListAssets(c *fiber.Ctx) error {
+	log.Printf("🔵 [ASSET] ListAssets - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
+		log.Printf("🔴 [ASSET] ListAssets - Failed to get user ID: %v", err)
 		return err
 	}
 
 	brandID := c.Params("id")
+	log.Printf("🔵 [ASSET] ListAssets - Brand ID from params: '%s', User ID: %s, Full path: %s", brandID, userID, c.Path())
+
 	if brandID == "" {
+		log.Printf("🔴 [ASSET] ListAssets - Brand ID is empty")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand ID is required",
 		})
@@ -135,8 +149,10 @@ func (h *AssetHandler) ListAssets(c *fiber.Ctx) error {
 	// Verify brand ownership
 	brandUUID, err := uuid.Parse(brandID)
 	if err != nil {
+		log.Printf("🔴 [ASSET] ListAssets - Invalid brand ID format: '%s', error: %v", brandID, err)
+		log.Printf("💡 [ASSET] ListAssets - Hint: Use /api/v1/brands/{brand_uuid}/assets, not /api/v1/brands/current/assets")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid brand ID",
+			"error": fmt.Sprintf("Invalid brand ID format: '%s'. Expected UUID format (e.g., 550e8400-e29b-41d4-a716-446655440000)", brandID),
 		})
 	}
 

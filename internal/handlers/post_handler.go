@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"log"
 	"time"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
@@ -22,76 +23,62 @@ func NewPostHandler() *PostHandler {
 type CreatePostRequest struct {
 	BrandID        string    `json:"brand_id" validate:"required"`
 	ScheduledTime  time.Time `json:"scheduled_time" validate:"required"`
-	ImageURL       string    `json:"image_url"`
 	Caption        string    `json:"caption"`
-	PlatformTarget string    `json:"platform_target"`
+	PlatformTarget string    `json:"platform_target" validate:"required"`
+	ImageURL       string    `json:"image_url"`
 }
 
 // UpdatePostRequest represents the request to update a post
 type UpdatePostRequest struct {
-	Caption       *string    `json:"caption"`
-	ScheduledTime *time.Time `json:"scheduled_time"`
-	ImageURL      *string    `json:"image_url"`
+	ScheduledTime  *time.Time `json:"scheduled_time"`
+	Caption        *string    `json:"caption"`
+	PlatformTarget *string    `json:"platform_target"`
+	ImageURL       *string    `json:"image_url"`
+	Status         *string    `json:"status"`
 }
 
-// ListPosts returns posts for a brand
+// ListPosts returns all posts for the authenticated user
 func (h *PostHandler) ListPosts(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] ListPosts - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
+		log.Printf("🔴 [POST] ListPosts - Failed to get user ID: %v", err)
 		return err
 	}
 
+	log.Printf("🔵 [POST] ListPosts - User ID: %s, Filters: brand_id=%s, status=%s, platform=%s",
+		userID, c.Query("brand_id"), c.Query("status"), c.Query("platform"))
+
+	// Optional filters
 	brandID := c.Query("brand_id")
 	status := c.Query("status")
-	startDate := c.Query("start_date")
-	endDate := c.Query("end_date")
+	platform := c.Query("platform")
 
 	db := database.GetDB()
-
-	// If brand_id provided, verify ownership
-	if brandID != "" {
-		brandUUID, err := uuid.Parse(brandID)
-		if err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "Invalid brand ID",
-			})
-		}
-
-		_, err = ValidateBrandOwnership(brandUUID, userID)
-		if err != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "Brand not found",
-			})
-		}
-	}
-
-	// Build query
-	query := db.Model(&models.Post{}).
-		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
-		Where("brand_profiles.user_id = ?", userID)
+	query := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("brand_profiles.user_id = ?", userID).
+		Preload("Brand")
 
 	if brandID != "" {
 		query = query.Where("posts.brand_id = ?", brandID)
 	}
-
 	if status != "" {
 		query = query.Where("posts.status = ?", status)
 	}
-
-	if startDate != "" {
-		query = query.Where("posts.scheduled_time >= ?", startDate)
-	}
-
-	if endDate != "" {
-		query = query.Where("posts.scheduled_time <= ?", endDate)
+	if platform != "" {
+		query = query.Where("posts.platform_target = ?", platform)
 	}
 
 	var posts []models.Post
-	if err := query.Order("scheduled_time DESC").Find(&posts).Error; err != nil {
+	if err := query.Order("posts.scheduled_time DESC").Find(&posts).Error; err != nil {
+		log.Printf("🔴 [POST] ListPosts - Database error: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to fetch posts",
 		})
 	}
+
+	log.Printf("✅ [POST] ListPosts - Found %d posts for user: %s", len(posts), userID)
 
 	return c.JSON(fiber.Map{
 		"posts": posts,
@@ -99,7 +86,88 @@ func (h *PostHandler) ListPosts(c *fiber.Ctx) error {
 	})
 }
 
-// GetPost returns a specific post
+// CreatePost creates a new post
+func (h *PostHandler) CreatePost(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] CreatePost - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [POST] CreatePost - Failed to get user ID: %v", err)
+		return err
+	}
+
+	var req CreatePostRequest
+	if err := c.BodyParser(&req); err != nil {
+		log.Printf("🔴 [POST] CreatePost - Failed to parse body: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	log.Printf("🔵 [POST] CreatePost - User: %s, Brand: %s, Platform: %s", userID, req.BrandID, req.PlatformTarget)
+
+	// Validate brand_id format
+	brandID, err := uuid.Parse(req.BrandID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid brand_id format",
+		})
+	}
+
+	// Verify brand belongs to user
+	db := database.GetDB()
+	var brand models.BrandProfile
+	if err := db.Where("id = ? AND user_id = ?", brandID, userID).First(&brand).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	// Validate platform
+	validPlatforms := map[string]bool{
+		"facebook":  true,
+		"instagram": true,
+		"tiktok":    true,
+	}
+	if !validPlatforms[req.PlatformTarget] {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid platform. Must be facebook, instagram, or tiktok",
+		})
+	}
+
+	// Validate scheduled time is in the future
+	if req.ScheduledTime.Before(time.Now()) {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Scheduled time must be in the future",
+		})
+	}
+
+	// Create post
+	post := models.Post{
+		BrandID:        brandID,
+		ScheduledTime:  req.ScheduledTime,
+		Caption:        req.Caption,
+		PlatformTarget: req.PlatformTarget,
+		ImageURL:       req.ImageURL,
+		Status:         "draft",
+	}
+
+	if err := db.Create(&post).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to create post",
+		})
+	}
+
+	// Load brand relationship
+	db.Preload("Brand").First(&post, post.ID)
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"message": "Post created successfully",
+		"post":    post,
+	})
+}
+
+// GetPost returns a single post by ID
 func (h *PostHandler) GetPost(c *fiber.Ctx) error {
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
@@ -113,70 +181,26 @@ func (h *PostHandler) GetPost(c *fiber.Ctx) error {
 		})
 	}
 
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
 	db := database.GetDB()
 	var post models.Post
-
-	// Verify ownership through brand
-	if err := db.
-		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
-		Where("posts.id = ? AND brand_profiles.user_id = ?", postID, userID).
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		Preload("Brand").
 		First(&post).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Post not found",
 		})
 	}
 
-	return c.JSON(post)
-}
-
-// CreatePost creates a new post (typically called by AI generation service)
-func (h *PostHandler) CreatePost(c *fiber.Ctx) error {
-	userID, err := middleware.GetUserID(c)
-	if err != nil {
-		return err
-	}
-
-	var req CreatePostRequest
-	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid request body",
-		})
-	}
-
-	// Verify brand ownership
-	brandUUID, err := uuid.Parse(req.BrandID)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid brand ID",
-		})
-	}
-
-	_, err = ValidateBrandOwnership(brandUUID, userID)
-	if err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Brand not found",
-		})
-	}
-
-	post := models.Post{
-		BrandID:        brandUUID,
-		ScheduledTime:  req.ScheduledTime,
-		ImageURL:       req.ImageURL,
-		Caption:        req.Caption,
-		PlatformTarget: req.PlatformTarget,
-		Status:         "draft",
-	}
-
-	db := database.GetDB()
-	if err := db.Create(&post).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to create post",
-		})
-	}
-
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"message": "Post created successfully",
-		"post":    post,
+	return c.JSON(fiber.Map{
+		"post": post,
 	})
 }
 
@@ -194,6 +218,13 @@ func (h *PostHandler) UpdatePost(c *fiber.Ctx) error {
 		})
 	}
 
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
 	var req UpdatePostRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -202,35 +233,66 @@ func (h *PostHandler) UpdatePost(c *fiber.Ctx) error {
 	}
 
 	db := database.GetDB()
-	var post models.Post
 
-	// Verify ownership
-	if err := db.
-		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
-		Where("posts.id = ? AND brand_profiles.user_id = ?", postID, userID).
+	// Find post and verify ownership
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
 		First(&post).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Post not found",
 		})
 	}
 
-	// Don't allow editing posted posts
+	// Can't update if already posted
 	if post.Status == "posted" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Cannot edit already posted content",
+			"error": "Cannot update a post that has already been posted",
 		})
 	}
 
 	// Update fields
 	updates := make(map[string]interface{})
+	if req.ScheduledTime != nil {
+		if req.ScheduledTime.Before(time.Now()) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Scheduled time must be in the future",
+			})
+		}
+		updates["scheduled_time"] = req.ScheduledTime
+	}
 	if req.Caption != nil {
 		updates["caption"] = *req.Caption
 	}
-	if req.ScheduledTime != nil {
-		updates["scheduled_time"] = *req.ScheduledTime
+	if req.PlatformTarget != nil {
+		validPlatforms := map[string]bool{
+			"facebook":  true,
+			"instagram": true,
+			"tiktok":    true,
+		}
+		if !validPlatforms[*req.PlatformTarget] {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Invalid platform. Must be facebook, instagram, or tiktok",
+			})
+		}
+		updates["platform_target"] = *req.PlatformTarget
 	}
 	if req.ImageURL != nil {
 		updates["image_url"] = *req.ImageURL
+	}
+	if req.Status != nil {
+		validStatuses := map[string]bool{
+			"draft":    true,
+			"approved": true,
+			"posted":   true,
+			"failed":   true,
+		}
+		if !validStatuses[*req.Status] {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Invalid status. Must be draft, approved, posted, or failed",
+			})
+		}
+		updates["status"] = *req.Status
 	}
 
 	if err := db.Model(&post).Updates(updates).Error; err != nil {
@@ -239,13 +301,16 @@ func (h *PostHandler) UpdatePost(c *fiber.Ctx) error {
 		})
 	}
 
+	// Reload with relationships
+	db.Preload("Brand").First(&post, post.ID)
+
 	return c.JSON(fiber.Map{
 		"message": "Post updated successfully",
 		"post":    post,
 	})
 }
 
-// ApprovePost approves a draft post for posting
+// ApprovePost approves a draft post
 func (h *PostHandler) ApprovePost(c *fiber.Ctx) error {
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
@@ -259,29 +324,93 @@ func (h *PostHandler) ApprovePost(c *fiber.Ctx) error {
 		})
 	}
 
-	db := database.GetDB()
-	var post models.Post
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
 
-	// Verify ownership
-	if err := db.
-		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
-		Where("posts.id = ? AND brand_profiles.user_id = ?", postID, userID).
+	db := database.GetDB()
+
+	// Find post and verify ownership
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
 		First(&post).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Post not found",
 		})
 	}
 
+	if post.Status != "draft" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Only draft posts can be approved",
+		})
+	}
+
 	// Update status to approved
-	post.Status = "approved"
-	if err := db.Save(&post).Error; err != nil {
+	if err := db.Model(&post).Update("status", "approved").Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to approve post",
 		})
 	}
 
+	// Reload with relationships
+	db.Preload("Brand").First(&post, post.ID)
+
 	return c.JSON(fiber.Map{
 		"message": "Post approved successfully",
+		"post":    post,
+	})
+}
+
+// RegeneratePost regenerates AI content for a post
+func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	if postID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Post ID is required",
+		})
+	}
+
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Find post and verify ownership
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Can only regenerate draft posts
+	if post.Status != "draft" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Only draft posts can be regenerated",
+		})
+	}
+
+	// TODO: Trigger AI regeneration job
+	// For now, just return success message
+	// In production, this would queue an AI job to regenerate content
+
+	return c.JSON(fiber.Map{
+		"message": "Post regeneration queued. AI will generate new content shortly.",
 		"post":    post,
 	})
 }
@@ -300,26 +429,26 @@ func (h *PostHandler) DeletePost(c *fiber.Ctx) error {
 		})
 	}
 
-	db := database.GetDB()
-	var post models.Post
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
 
-	// Verify ownership
-	if err := db.
-		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
-		Where("posts.id = ? AND brand_profiles.user_id = ?", postID, userID).
+	db := database.GetDB()
+
+	// Find post and verify ownership
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
 		First(&post).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Post not found",
 		})
 	}
 
-	// Don't allow deleting posted posts
-	if post.Status == "posted" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Cannot delete already posted content",
-		})
-	}
-
+	// Delete the post
 	if err := db.Delete(&post).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to delete post",
@@ -328,41 +457,5 @@ func (h *PostHandler) DeletePost(c *fiber.Ctx) error {
 
 	return c.JSON(fiber.Map{
 		"message": "Post deleted successfully",
-	})
-}
-
-// RegeneratePost requests a new AI-generated image for a post
-func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
-	userID, err := middleware.GetUserID(c)
-	if err != nil {
-		return err
-	}
-
-	postID := c.Params("id")
-	if postID == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Post ID is required",
-		})
-	}
-
-	db := database.GetDB()
-	var post models.Post
-
-	// Verify ownership
-	if err := db.
-		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
-		Where("posts.id = ? AND brand_profiles.user_id = ?", postID, userID).
-		First(&post).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Post not found",
-		})
-	}
-
-	// TODO: Implement AI regeneration logic
-	// This would call the AI generation service to create a new image/caption
-
-	return c.JSON(fiber.Map{
-		"message": "Regeneration request queued",
-		"post":    post,
 	})
 }

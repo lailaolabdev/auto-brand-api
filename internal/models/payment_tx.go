@@ -33,3 +33,4 @@ func (p *PaymentTx) BeforeCreate(tx *gorm.DB) error {
 func (PaymentTx) TableName() string {
 	return "payment_txs"
 }
+

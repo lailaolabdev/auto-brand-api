@@ -229,11 +229,10 @@ $ tail /tmp/server_phase3.log | grep Scheduler
 
 ### Required for Full Functionality
 
-1. **Google Cloud Platform (Vertex AI)**
-   - Setup: Create GCP project
-   - Enable: Vertex AI API, Gemini API
-   - Credentials: Service account with aiplatform.user role
-   - Environment: `GCP_PROJECT_ID`, `GOOGLE_APPLICATION_CREDENTIALS`
+1. **Google Gemini AI (Simple API Key)**
+   - Setup: Get free API key from [Google AI Studio](https://makersuite.google.com/app/apikey)
+   - No GCP project needed - just an API key!
+   - Environment: `GEMINI_API_KEY`
 
 2. **Facebook Developer Account**
    - Setup: Create Facebook App
@@ -340,8 +339,7 @@ $ tail /tmp/server_phase3.log | grep Scheduler
 ## 🚦 Production Readiness Checklist
 
 ### Configuration
-- [ ] Set `GCP_PROJECT_ID` in production .env
-- [ ] Upload GCP service account credentials
+- [ ] Set `GEMINI_API_KEY` in production .env (get from Google AI Studio)
 - [ ] Verify S3 credentials for image storage
 - [ ] Test OAuth tokens have long expiry
 - [ ] Configure log aggregation service
@@ -446,4 +444,5 @@ $ tail /tmp/server_phase3.log | grep Scheduler
 **🚀 All systems operational! The automation engine is ready!** 🎉
 
 **Built with ❤️ for Digital Artisan - November 2025**
+
 

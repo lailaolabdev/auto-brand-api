@@ -31,9 +31,8 @@ type Config struct {
 	S3Bucket    string
 	S3Region    string
 
-	// Google Cloud (Vertex AI)
-	GCPProjectID   string
-	GCPCredentials string // path to credentials file
+	// Google Gemini AI (Simple API Key approach)
+	GeminiAPIKey string
 
 	// Phajay Payment
 	PhajayAPIKey        string
@@ -42,6 +41,22 @@ type Config struct {
 
 	// SMS Provider
 	SMSAPIKey string
+
+	// Security Settings
+	Security SecurityConfig
+}
+
+// SecurityConfig holds security-related configuration
+type SecurityConfig struct {
+	// OTP Settings
+	OTPLength         int // Default: 6
+	OTPExpiryMinutes  int // Default: 5
+	OTPMaxAttempts    int // Default: 3
+	OTPRateLimitCount int // Default: 5 requests
+	OTPRateLimitHours int // Default: 1 hour
+
+	// Rate limiting
+	EnableRateLimiting bool // Default: true
 }
 
 // Load reads configuration from environment variables
@@ -65,14 +80,22 @@ func Load() (*Config, error) {
 		S3Bucket:    getEnv("S3_BUCKET", ""),
 		S3Region:    getEnv("S3_REGION", "us-east-1"),
 
-		GCPProjectID:   getEnv("GCP_PROJECT_ID", ""),
-		GCPCredentials: getEnv("GCP_CREDENTIALS", ""),
+		GeminiAPIKey: getEnv("GEMINI_API_KEY", ""),
 
 		PhajayAPIKey:        getEnv("PHAJAY_API_KEY", ""),
 		PhajayAPISecret:     getEnv("PHAJAY_API_SECRET", ""),
 		PhajayWebhookSecret: getEnv("PHAJAY_WEBHOOK_SECRET", ""),
 
 		SMSAPIKey: getEnv("SMS_API_KEY", ""),
+
+		Security: SecurityConfig{
+			OTPLength:          getEnvAsInt("OTP_LENGTH", 6),
+			OTPExpiryMinutes:   getEnvAsInt("OTP_EXPIRY_MINUTES", 5),
+			OTPMaxAttempts:     getEnvAsInt("OTP_MAX_ATTEMPTS", 3),
+			OTPRateLimitCount:  getEnvAsInt("OTP_RATE_LIMIT_COUNT", 5),
+			OTPRateLimitHours:  getEnvAsInt("OTP_RATE_LIMIT_HOURS", 1),
+			EnableRateLimiting: getEnvAsBool("ENABLE_RATE_LIMITING", true),
+		},
 	}
 
 	// Validate required fields
@@ -107,6 +130,16 @@ func getEnvAsInt(key string, defaultValue int) int {
 	if value := os.Getenv(key); value != "" {
 		if intVal, err := strconv.Atoi(value); err == nil {
 			return intVal
+		}
+	}
+	return defaultValue
+}
+
+// getEnvAsBool reads an environment variable as boolean or returns a default value
+func getEnvAsBool(key string, defaultValue bool) bool {
+	if value := os.Getenv(key); value != "" {
+		if boolVal, err := strconv.ParseBool(value); err == nil {
+			return boolVal
 		}
 	}
 	return defaultValue

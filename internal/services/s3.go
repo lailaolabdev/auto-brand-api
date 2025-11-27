@@ -123,3 +123,4 @@ func (s *S3Service) GeneratePresignedURL(key string, expiry time.Duration) (stri
 
 	return url, nil
 }
+

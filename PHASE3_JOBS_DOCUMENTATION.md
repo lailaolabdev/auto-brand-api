@@ -300,9 +300,8 @@ tail -f /tmp/server.log | grep "Posting Job"
 ### Environment Variables
 
 ```env
-# Google Cloud AI
-GCP_PROJECT_ID=your-gcp-project-id
-GCP_CREDENTIALS=/path/to/credentials.json
+# Google Gemini AI (get free key from https://makersuite.google.com/app/apikey)
+GEMINI_API_KEY=AIzaSyXXXXXXXXXXXXXXXXXXXXXXXXX
 
 # Required for AI generation
 ```
@@ -392,7 +391,7 @@ All jobs log with prefixes:
 
 | Error | Cause | Handling |
 |-------|-------|----------|
-| No GCP credentials | `GCP_PROJECT_ID` not set | Skip job, log warning |
+| No AI credentials | `GEMINI_API_KEY` not set | Skip job, log warning |
 | API quota exceeded | Too many requests | Retry with exponential backoff |
 | Invalid prompt | Malformed request | Log error, skip brand |
 | Image gen failure | Imagen API error | Continue with placeholder URL |
@@ -478,8 +477,7 @@ All jobs log with prefixes:
 
 ### Before Deploying
 
-- [ ] Set `GCP_PROJECT_ID` in production .env
-- [ ] Upload GCP credentials file
+- [ ] Set `GEMINI_API_KEY` in production .env (get from Google AI Studio)
 - [ ] Configure S3 for image storage
 - [ ] Test OAuth tokens don't expire mid-job
 - [ ] Set up monitoring/alerting
@@ -513,4 +511,5 @@ All jobs log with prefixes:
 ---
 
 **Phase 3 Complete! The automation system is fully functional.** 🎉
+
 

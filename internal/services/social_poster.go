@@ -323,3 +323,4 @@ func (s *SocialPosterService) PostToInstagram(connection *models.SocialConnectio
 		Platform:       "instagram",
 	}, nil
 }
+

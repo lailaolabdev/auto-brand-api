@@ -37,3 +37,4 @@ func (SocialConnection) TableName() string {
 
 // Ensure unique constraint: (BrandID, Platform, ProviderAccountID)
 // This will be defined in migration
+

@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"log"
+
 	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
 	"github.com/digital-artisan/auto-brand-api/internal/models"
@@ -34,10 +36,15 @@ type UpdateBrandRequest struct {
 
 // ListBrands returns all brands for the authenticated user
 func (h *BrandHandler) ListBrands(c *fiber.Ctx) error {
+	log.Printf("🔵 [BRAND] ListBrands - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
+		log.Printf("🔴 [BRAND] ListBrands - Failed to get user ID: %v", err)
 		return err
 	}
+
+	log.Printf("🔵 [BRAND] ListBrands - User ID: %s", userID)
 
 	db := database.GetDB()
 	var brands []models.BrandProfile
@@ -46,10 +53,13 @@ func (h *BrandHandler) ListBrands(c *fiber.Ctx) error {
 		Preload("Assets").
 		Order("created_at DESC").
 		Find(&brands).Error; err != nil {
+		log.Printf("🔴 [BRAND] ListBrands - Database error: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to fetch brands",
 		})
 	}
+
+	log.Printf("✅ [BRAND] ListBrands - Found %d brands for user: %s", len(brands), userID)
 
 	return c.JSON(fiber.Map{
 		"brands": brands,
@@ -59,13 +69,19 @@ func (h *BrandHandler) ListBrands(c *fiber.Ctx) error {
 
 // GetBrand returns a specific brand by ID
 func (h *BrandHandler) GetBrand(c *fiber.Ctx) error {
+	log.Printf("🔵 [BRAND] GetBrand - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
+		log.Printf("🔴 [BRAND] GetBrand - Failed to get user ID: %v", err)
 		return err
 	}
 
 	brandID := c.Params("id")
+	log.Printf("🔵 [BRAND] GetBrand - Brand ID: %s, User ID: %s", brandID, userID)
+
 	if brandID == "" {
+		log.Printf("🔴 [BRAND] GetBrand - Brand ID is missing")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand ID is required",
 		})
@@ -78,29 +94,39 @@ func (h *BrandHandler) GetBrand(c *fiber.Ctx) error {
 		Preload("Assets").
 		Preload("SocialConnections").
 		First(&brand).Error; err != nil {
+		log.Printf("🔴 [BRAND] GetBrand - Brand not found or access denied: %v", err)
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Brand not found",
 		})
 	}
+
+	log.Printf("✅ [BRAND] GetBrand - Brand found: %s (%s)", brand.ID, brand.Name)
 
 	return c.JSON(brand)
 }
 
 // CreateBrand creates a new brand profile
 func (h *BrandHandler) CreateBrand(c *fiber.Ctx) error {
+	log.Printf("🔵 [BRAND] CreateBrand - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
+		log.Printf("🔴 [BRAND] CreateBrand - Failed to get user ID: %v", err)
 		return err
 	}
 
 	var req CreateBrandRequest
 	if err := c.BodyParser(&req); err != nil {
+		log.Printf("🔴 [BRAND] CreateBrand - Failed to parse body: %v", err)
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Invalid request body",
 		})
 	}
 
+	log.Printf("🔵 [BRAND] CreateBrand - User: %s, Brand name: %s", userID, req.Name)
+
 	if req.Name == "" {
+		log.Printf("🔴 [BRAND] CreateBrand - Brand name is empty")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand name is required",
 		})
@@ -117,10 +143,13 @@ func (h *BrandHandler) CreateBrand(c *fiber.Ctx) error {
 
 	db := database.GetDB()
 	if err := db.Create(&brand).Error; err != nil {
+		log.Printf("🔴 [BRAND] CreateBrand - Database error: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to create brand",
 		})
 	}
+
+	log.Printf("✅ [BRAND] CreateBrand - Brand created successfully: %s (%s)", brand.ID, brand.Name)
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 		"message": "Brand created successfully",

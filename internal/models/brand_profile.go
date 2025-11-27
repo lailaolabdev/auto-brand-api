@@ -35,3 +35,4 @@ func (b *BrandProfile) BeforeCreate(tx *gorm.DB) error {
 	}
 	return nil
 }
+

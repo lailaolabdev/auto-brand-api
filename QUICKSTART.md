@@ -177,7 +177,7 @@ docker exec -it autobrand-postgres psql -U autobrand -d autobrand_db
 ### Hot Reload
 ```bash
 # Install Air
-go install github.com/cosmtrek/air@latest
+go install github.com/air-verse/air@latest
 
 # Run with auto-reload
 air
@@ -216,4 +216,5 @@ GET otp:+1234567890
 **You're all set! 🎉**
 
 The API is now running and ready to accept requests. Start building your client app!
+
 

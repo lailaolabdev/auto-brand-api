@@ -59,3 +59,4 @@ func ValidatePhoneNumber(phone string) error {
 	// Add more validation as needed (E.164 format, etc.)
 	return nil
 }
+

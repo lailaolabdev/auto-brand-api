@@ -18,3 +18,4 @@ func GenerateOTP() (string, error) {
 	otp := fmt.Sprintf("%06d", n.Int64())
 	return otp, nil
 }
+

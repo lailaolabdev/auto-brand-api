@@ -64,3 +64,4 @@ func ValidateToken(tokenString, jwtSecret string) (*JWTClaims, error) {
 
 	return nil, fmt.Errorf("invalid token")
 }
+

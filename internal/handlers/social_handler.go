@@ -350,3 +350,4 @@ func EncodeToken(data []byte) string {
 func DecodeToken(encoded string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(encoded)
 }
+

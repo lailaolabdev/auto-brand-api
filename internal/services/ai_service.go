@@ -7,35 +7,34 @@ import (
 	"log"
 	"time"
 
-	"cloud.google.com/go/vertexai/genai"
 	"github.com/digital-artisan/auto-brand-api/internal/models"
+	"github.com/google/generative-ai-go/genai"
+	"google.golang.org/api/option"
 )
 
-// AIService handles AI content generation using Google Vertex AI
+// AIService handles AI content generation using Google Gemini AI
 type AIService struct {
-	projectID    string
-	location     string
+	apiKey       string
 	geminiClient *genai.Client
 }
 
-// NewAIService creates a new AI service instance
-func NewAIService(projectID, location string) (*AIService, error) {
-	if projectID == "" {
-		log.Println("⚠️ GCP_PROJECT_ID not configured. AI generation will not work.")
-		return &AIService{projectID: projectID, location: location}, nil
+// NewAIService creates a new AI service instance using Gemini API key
+func NewAIService(apiKey string) (*AIService, error) {
+	if apiKey == "" {
+		log.Println("⚠️ GEMINI_API_KEY not configured. AI generation will not work.")
+		return &AIService{apiKey: ""}, nil
 	}
 
 	ctx := context.Background()
-	client, err := genai.NewClient(ctx, projectID, location)
+	client, err := genai.NewClient(ctx, option.WithAPIKey(apiKey))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Gemini client: %w", err)
 	}
 
-	log.Println("✅ AI service initialized")
+	log.Println("✅ AI service initialized with Gemini API")
 
 	return &AIService{
-		projectID:    projectID,
-		location:     location,
+		apiKey:       apiKey,
 		geminiClient: client,
 	}, nil
 }
@@ -54,17 +53,19 @@ type GeneratedContent struct {
 	Platform         string   `json:"platform"`
 }
 
-// GenerateContent generates social media content using Gemini Pro Vision
+// GenerateContent generates social media content using Gemini Pro
 func (s *AIService) GenerateContent(ctx context.Context, req *ContentGenerationRequest) (*GeneratedContent, error) {
 	if s.geminiClient == nil {
-		return nil, fmt.Errorf("AI service not configured")
+		return nil, fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
 	}
 
 	// Build prompt with brand context
 	prompt := s.buildPrompt(req.Brand, req.Assets)
 
-	// Call Gemini Pro Vision
+	// Use Gemini Pro model
 	model := s.geminiClient.GenerativeModel("gemini-1.5-pro")
+
+	// Configure model parameters
 	model.SetTemperature(0.9)
 	model.SetTopK(40)
 	model.SetTopP(0.95)
@@ -98,6 +99,7 @@ func (s *AIService) GenerateContent(ctx context.Context, req *ContentGenerationR
 		Required: []string{"caption", "image_description", "hash_tags", "platform"},
 	}
 
+	// Generate content
 	resp, err := model.GenerateContent(ctx, genai.Text(prompt))
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate content: %w", err)
@@ -116,19 +118,27 @@ func (s *AIService) GenerateContent(ctx context.Context, req *ContentGenerationR
 		return nil, fmt.Errorf("failed to parse generated content: %w", err)
 	}
 
+	log.Printf("✨ [AI] Generated content for brand: %s (platform: %s)", req.Brand.Name, content.Platform)
+
 	return &content, nil
 }
 
-// GenerateImage generates an image using Imagen (placeholder for now)
+// GenerateImage generates an image using AI (placeholder for now)
 func (s *AIService) GenerateImage(ctx context.Context, description string) (string, error) {
-	if s.projectID == "" {
-		return "", fmt.Errorf("AI service not configured")
+	if s.apiKey == "" {
+		return "", fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
 	}
 
-	// TODO: Implement actual Imagen API call
+	// TODO: Implement actual image generation
+	// Options:
+	// 1. Use Google Imagen API (requires separate setup)
+	// 2. Use DALL-E via OpenAI
+	// 3. Use Stable Diffusion
+	// 4. Use Midjourney API
+	//
 	// For now, return a placeholder URL
 	// In production, this would:
-	// 1. Call Imagen API with the description
+	// 1. Call image generation API with the description
 	// 2. Get the generated image bytes
 	// 3. Upload to S3
 	// 4. Return the S3 URL
@@ -136,7 +146,7 @@ func (s *AIService) GenerateImage(ctx context.Context, description string) (stri
 	log.Printf("🎨 [AI] Would generate image with description: %s", description)
 
 	// Placeholder implementation
-	placeholderURL := fmt.Sprintf("https://placeholder.com/generated-image-%d.jpg", time.Now().Unix())
+	placeholderURL := fmt.Sprintf("https://via.placeholder.com/1080x1080.png?text=Generated+Image+%d", time.Now().Unix())
 
 	return placeholderURL, nil
 }
@@ -194,6 +204,10 @@ func (s *AIService) Close() error {
 
 // GenerateMultipleContent generates content for multiple platforms
 func (s *AIService) GenerateMultipleContent(ctx context.Context, req *ContentGenerationRequest, count int) ([]*GeneratedContent, error) {
+	if s.geminiClient == nil {
+		return nil, fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
+	}
+
 	contents := make([]*GeneratedContent, 0, count)
 
 	for i := 0; i < count; i++ {
@@ -213,6 +227,8 @@ func (s *AIService) GenerateMultipleContent(ctx context.Context, req *ContentGen
 	if len(contents) == 0 {
 		return nil, fmt.Errorf("failed to generate any content")
 	}
+
+	log.Printf("✨ [AI] Generated %d pieces of content successfully", len(contents))
 
 	return contents, nil
 }

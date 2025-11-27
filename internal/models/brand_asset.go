@@ -28,3 +28,4 @@ func (b *BrandAsset) BeforeCreate(tx *gorm.DB) error {
 	}
 	return nil
 }
+

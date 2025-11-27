@@ -31,3 +31,4 @@ func (p *Post) BeforeCreate(tx *gorm.DB) error {
 	}
 	return nil
 }
+

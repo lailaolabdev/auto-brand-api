@@ -92,7 +92,7 @@ func (h *AssetHandler) UploadAsset(c *fiber.Ctx) error {
 	}
 
 	// Upload to S3
-	folder := fmt.Sprintf("brands/%s/%s", brandID, assetType)
+	folder := fmt.Sprintf("brands/%s/%s", brandUUID, assetType)
 	s3Key, url, err := h.s3Service.UploadFile(file, folder)
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -119,7 +119,7 @@ func (h *AssetHandler) UploadAsset(c *fiber.Ctx) error {
 
 	// If this is a logo, update the brand's logo_url
 	if assetType == "logo" {
-		db.Model(&models.BrandProfile{}).Where("id = ?", brandID).Update("logo_url", url)
+		db.Model(&models.BrandProfile{}).Where("id = ?", brandUUID).Update("logo_url", url)
 	}
 
 	log.Printf("✅ [ASSET] UploadAsset - Asset uploaded: %s (type: %s)", asset.ID, asset.Type)
@@ -171,7 +171,7 @@ func (h *AssetHandler) ListAssets(c *fiber.Ctx) error {
 	var assets []models.BrandAsset
 
 	assetType := c.Query("type")
-	query := db.Where("brand_id = ?", brandID)
+	query := db.Where("brand_id = ?", brandUUID)
 	if assetType != "" {
 		query = query.Where("type = ?", assetType)
 	}

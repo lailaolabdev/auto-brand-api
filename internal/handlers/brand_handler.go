@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
@@ -151,9 +152,28 @@ func (h *BrandHandler) CreateBrand(c *fiber.Ctx) error {
 
 	log.Printf("✅ [BRAND] CreateBrand - Brand created successfully: %s (%s)", brand.ID, brand.Name)
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"message": "Brand created successfully",
-		"brand":   brand,
+	// Auto-select as current brand if user has no current brand
+	var user models.User
+	isCurrent := false
+	if err := db.First(&user, userID).Error; err == nil {
+		if user.CurrentBrandID == nil {
+			// This is user's first brand, auto-select it
+			if err := db.Model(&user).Update("current_brand_id", brand.ID).Error; err != nil {
+				log.Printf("⚠️ [BRAND] CreateBrand - Failed to set current brand: %v", err)
+			} else {
+				log.Printf("✅ [BRAND] CreateBrand - Auto-selected as current brand for user")
+				isCurrent = true
+			}
+		}
+	}
+
+	// Return resource directly (REST standard)
+	return c.Status(fiber.StatusCreated).JSON(struct {
+		models.BrandProfile
+		IsCurrent bool `json:"is_current"`
+	}{
+		BrandProfile: brand,
+		IsCurrent:    isCurrent,
 	})
 }
 
@@ -209,10 +229,15 @@ func (h *BrandHandler) UpdateBrand(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{
-		"message": "Brand updated successfully",
-		"brand":   brand,
-	})
+	// Reload to get updated timestamps
+	if err := db.First(&brand, brand.ID).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to reload brand",
+		})
+	}
+
+	// Return resource directly (REST standard)
+	return c.JSON(brand)
 }
 
 // DeleteBrand deletes a brand
@@ -246,9 +271,133 @@ func (h *BrandHandler) DeleteBrand(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{
-		"message": "Brand deleted successfully",
-	})
+	// Return 204 No Content (REST standard for successful deletion)
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// GetCurrentBrand returns the user's currently selected brand
+func (h *BrandHandler) GetCurrentBrand(c *fiber.Ctx) error {
+	log.Printf("🔵 [BRAND] GetCurrentBrand - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [BRAND] GetCurrentBrand - Failed to get user ID: %v", err)
+		return err
+	}
+
+	db := database.GetDB()
+	var user models.User
+
+	// Get user with current brand preloaded
+	if err := db.Preload("CurrentBrand").Preload("CurrentBrand.Assets").
+		Preload("CurrentBrand.SocialConnections").First(&user, userID).Error; err != nil {
+		log.Printf("🔴 [BRAND] GetCurrentBrand - User not found: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "User not found",
+		})
+	}
+
+	if user.CurrentBrandID == nil {
+		log.Printf("⚠️ [BRAND] GetCurrentBrand - User has no current brand")
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "No current brand selected. Please create a brand first.",
+		})
+	}
+
+	log.Printf("✅ [BRAND] GetCurrentBrand - Current brand: %s (%s)", user.CurrentBrand.ID, user.CurrentBrand.Name)
+
+	return c.JSON(user.CurrentBrand)
+}
+
+// SelectBrand sets a brand as the user's current brand
+func (h *BrandHandler) SelectBrand(c *fiber.Ctx) error {
+	log.Printf("🔵 [BRAND] SelectBrand - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [BRAND] SelectBrand - Failed to get user ID: %v", err)
+		return err
+	}
+
+	brandID := c.Params("id")
+	log.Printf("🔵 [BRAND] SelectBrand - Brand ID: %s, User ID: %s", brandID, userID)
+
+	if brandID == "" {
+		log.Printf("🔴 [BRAND] SelectBrand - Brand ID is missing")
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Brand ID is required",
+		})
+	}
+
+	// Parse brand UUID
+	brandUUID, err := uuid.Parse(brandID)
+	if err != nil {
+		log.Printf("🔴 [BRAND] SelectBrand - Invalid brand ID format: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid brand ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify brand exists and belongs to user
+	var brand models.BrandProfile
+	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
+		log.Printf("🔴 [BRAND] SelectBrand - Brand not found or access denied")
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	// Update user's current brand
+	if err := db.Model(&models.User{}).Where("id = ?", userID).
+		Update("current_brand_id", brandUUID).Error; err != nil {
+		log.Printf("🔴 [BRAND] SelectBrand - Failed to update current brand: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to select brand",
+		})
+	}
+
+	log.Printf("✅ [BRAND] SelectBrand - Brand selected: %s (%s)", brand.ID, brand.Name)
+
+	// Return brand directly (REST standard)
+	return c.JSON(brand)
+}
+
+// ResolveBrandID resolves "current" keyword to actual brand UUID
+// Returns the brand UUID and a boolean indicating if it was resolved
+func ResolveBrandID(c *fiber.Ctx, brandIDParam string) (uuid.UUID, error) {
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return uuid.Nil, err
+	}
+
+	// If brandID is "current", resolve to user's current brand
+	if brandIDParam == "current" {
+		db := database.GetDB()
+		var user models.User
+
+		if err := db.First(&user, userID).Error; err != nil {
+			log.Printf("🔴 [BRAND] ResolveBrandID - User not found: %v", err)
+			return uuid.Nil, fmt.Errorf("user not found")
+		}
+
+		if user.CurrentBrandID == nil {
+			log.Printf("🔴 [BRAND] ResolveBrandID - No current brand set")
+			return uuid.Nil, fmt.Errorf("no current brand selected")
+		}
+
+		log.Printf("🔵 [BRAND] ResolveBrandID - Resolved 'current' to: %s", *user.CurrentBrandID)
+		return *user.CurrentBrandID, nil
+	}
+
+	// Otherwise, parse as UUID
+	brandUUID, err := uuid.Parse(brandIDParam)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("invalid brand ID format")
+	}
+
+	return brandUUID, nil
 }
 
 // ValidateBrandOwnership is a helper to verify brand ownership

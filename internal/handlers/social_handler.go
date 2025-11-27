@@ -173,10 +173,8 @@ func (h *SocialHandler) HandleCallback(c *fiber.Ctx) error {
 		}
 	}
 
-	return c.JSON(fiber.Map{
-		"message":    "Social account connected successfully",
-		"connection": connection,
-	})
+	// Return connection directly (REST standard)
+	return c.JSON(connection)
 }
 
 // ListConnections returns all social connections for a brand
@@ -218,9 +216,10 @@ func (h *SocialHandler) ListConnections(c *fiber.Ctx) error {
 		})
 	}
 
+	// Return list with data/count format (REST standard for collections)
 	return c.JSON(fiber.Map{
-		"connections": connections,
-		"count":       len(connections),
+		"data":  connections,
+		"count": len(connections),
 	})
 }
 
@@ -271,9 +270,8 @@ func (h *SocialHandler) DisconnectAccount(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{
-		"message": "Account disconnected successfully",
-	})
+	// Return 204 No Content (REST standard for successful deletion)
+	return c.SendStatus(fiber.StatusNoContent)
 }
 
 // encryptToken encrypts an OAuth token using AES-GCM
@@ -350,4 +348,3 @@ func EncodeToken(data []byte) string {
 func DecodeToken(encoded string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(encoded)
 }
-

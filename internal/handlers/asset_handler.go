@@ -34,24 +34,26 @@ func (h *AssetHandler) UploadAsset(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("id")
-	log.Printf("🔵 [ASSET] UploadAsset - Brand ID from params: '%s', User ID: %s", brandID, userID)
+	brandIDParam := c.Params("id")
+	log.Printf("🔵 [ASSET] UploadAsset - Brand ID from params: '%s', User ID: %s", brandIDParam, userID)
 
-	if brandID == "" {
+	if brandIDParam == "" {
 		log.Printf("🔴 [ASSET] UploadAsset - Brand ID is empty")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand ID is required",
 		})
 	}
 
-	// Verify brand ownership
-	brandUUID, err := uuid.Parse(brandID)
+	// Resolve brand ID ("current" or UUID)
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
-		log.Printf("🔴 [ASSET] UploadAsset - Invalid brand ID format: '%s', error: %v", brandID, err)
+		log.Printf("🔴 [ASSET] UploadAsset - Failed to resolve brand ID '%s': %v", brandIDParam, err)
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": fmt.Sprintf("Invalid brand ID format: '%s'. Expected UUID format.", brandID),
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
+
+	log.Printf("🔵 [ASSET] UploadAsset - Resolved brand ID: %s", brandUUID)
 
 	_, err = ValidateBrandOwnership(brandUUID, userID)
 	if err != nil {
@@ -120,10 +122,10 @@ func (h *AssetHandler) UploadAsset(c *fiber.Ctx) error {
 		db.Model(&models.BrandProfile{}).Where("id = ?", brandID).Update("logo_url", url)
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"message": "Asset uploaded successfully",
-		"asset":   asset,
-	})
+	log.Printf("✅ [ASSET] UploadAsset - Asset uploaded: %s (type: %s)", asset.ID, asset.Type)
+
+	// Return asset directly (REST standard)
+	return c.Status(fiber.StatusCreated).JSON(asset)
 }
 
 // ListAssets returns all assets for a brand
@@ -136,25 +138,26 @@ func (h *AssetHandler) ListAssets(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("id")
-	log.Printf("🔵 [ASSET] ListAssets - Brand ID from params: '%s', User ID: %s, Full path: %s", brandID, userID, c.Path())
+	brandIDParam := c.Params("id")
+	log.Printf("🔵 [ASSET] ListAssets - Brand ID from params: '%s', User ID: %s, Full path: %s", brandIDParam, userID, c.Path())
 
-	if brandID == "" {
+	if brandIDParam == "" {
 		log.Printf("🔴 [ASSET] ListAssets - Brand ID is empty")
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand ID is required",
 		})
 	}
 
-	// Verify brand ownership
-	brandUUID, err := uuid.Parse(brandID)
+	// Resolve brand ID ("current" or UUID)
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
-		log.Printf("🔴 [ASSET] ListAssets - Invalid brand ID format: '%s', error: %v", brandID, err)
-		log.Printf("💡 [ASSET] ListAssets - Hint: Use /api/v1/brands/{brand_uuid}/assets, not /api/v1/brands/current/assets")
+		log.Printf("🔴 [ASSET] ListAssets - Failed to resolve brand ID '%s': %v", brandIDParam, err)
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": fmt.Sprintf("Invalid brand ID format: '%s'. Expected UUID format (e.g., 550e8400-e29b-41d4-a716-446655440000)", brandID),
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
+
+	log.Printf("🔵 [ASSET] ListAssets - Resolved brand ID: %s", brandUUID)
 
 	_, err = ValidateBrandOwnership(brandUUID, userID)
 	if err != nil {
@@ -174,14 +177,18 @@ func (h *AssetHandler) ListAssets(c *fiber.Ctx) error {
 	}
 
 	if err := query.Order("created_at DESC").Find(&assets).Error; err != nil {
+		log.Printf("🔴 [ASSET] ListAssets - Failed to fetch assets: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to fetch assets",
 		})
 	}
 
+	log.Printf("✅ [ASSET] ListAssets - Found %d assets", len(assets))
+
+	// Return list with data/count format (REST standard for collections)
 	return c.JSON(fiber.Map{
-		"assets": assets,
-		"count":  len(assets),
+		"data":  assets,
+		"count": len(assets),
 	})
 }
 
@@ -239,7 +246,8 @@ func (h *AssetHandler) DeleteAsset(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{
-		"message": "Asset deleted successfully",
-	})
+	log.Printf("✅ [ASSET] DeleteAsset - Asset deleted: %s", assetID)
+
+	// Return 204 No Content (REST standard for successful deletion)
+	return c.SendStatus(fiber.StatusNoContent)
 }

@@ -1,0 +1,1811 @@
+# Digital Artisan API Documentation
+
+**Version:** 2.0.0  
+**Base URL:** `http://localhost:8080/api/v1` (Development)  
+**Production URL:** `https://your-domain.com/api/v1`
+
+**🎯 REST API Standard:** This API follows industry-standard REST patterns used by Stripe, GitHub, and Shopify.
+
+---
+
+## Table of Contents
+
+1. [Authentication](#authentication)
+2. [User](#user)
+3. [Brands](#brands)
+4. [Assets](#assets)
+5. [Posts](#posts)
+6. [Social Connections](#social-connections)
+7. [Payments](#payments)
+8. [Error Codes](#error-codes)
+9. [Rate Limiting](#rate-limiting)
+
+---
+
+## 🌟 Response Format Standards
+
+### Success Responses
+
+**Single Resource (POST, PUT, PATCH, GET):**
+```json
+{
+  "id": "uuid",
+  "name": "...",
+  "created_at": "..."
+}
+```
+
+**Collections (GET list):**
+```json
+{
+  "data": [...],
+  "count": 10
+}
+```
+
+**Deletions (DELETE):**
+```
+Status: 204 No Content
+(no body)
+```
+
+### Error Responses
+
+```json
+{
+  "error": "Clear error message"
+}
+```
+
+---
+
+## Authentication
+
+All authenticated endpoints require a Bearer token in the Authorization header:
+
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+### 1. Request OTP
+
+Send an OTP code to user's phone number.
+
+**Endpoint:** `POST /auth/request-otp`
+
+**Request:**
+```json
+{
+  "phone_number": "+8562058635474"
+}
+```
+
+**Supported phone formats:**
+- `+8562058635474`
+- `+856 20 58635474`
+- `856-20-58635474`
+- `(856) 20-586-3547`
+
+All formats are normalized to E.164 standard.
+
+**Response:** `200 OK`
+```json
+{
+  "message": "OTP sent successfully",
+  "expires_in": "5 minutes",
+  "normalized_phone": "+8562058635474"
+}
+```
+
+**Rate Limiting:**
+- Default: 5 requests per hour per phone number
+- Status: `429 Too Many Requests` if exceeded
+
+**Response:** `429 Too Many Requests`
+```json
+{
+  "error": "rate limit exceeded: maximum 5 OTP requests per 1 hours",
+  "reset_in": "45 minutes"
+}
+```
+
+**Errors:**
+- `400` - Invalid phone number format
+- `429` - Rate limit exceeded
+- `500` - Failed to send OTP
+
+---
+
+### 2. Verify OTP
+
+Verify OTP code and receive JWT tokens.
+
+**Endpoint:** `POST /auth/verify-otp`
+
+**Request:**
+```json
+{
+  "phone_number": "+8562058635474",
+  "code": "161894"
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "message": "Authentication successful"
+}
+```
+
+**Token Expiry:**
+- Access Token: 60 minutes (default)
+- Refresh Token: 720 hours / 30 days (default)
+
+**Attempt Limiting:**
+- Default: 3 wrong attempts maximum
+- After 3 wrong attempts, OTP is invalidated
+
+**Response:** `401 Unauthorized` (wrong code)
+```json
+{
+  "error": "Invalid OTP code. 2 attempts remaining."
+}
+```
+
+**Response:** `401 Unauthorized` (max attempts)
+```json
+{
+  "error": "Maximum attempts exceeded. OTP invalidated. Please request a new one."
+}
+```
+
+**Errors:**
+- `400` - Invalid request body or phone format
+- `401` - Invalid or expired OTP
+- `429` - Maximum attempts exceeded
+- `500` - Failed to create user or generate tokens
+
+---
+
+### 3. Refresh Token
+
+Get a new access token using refresh token.
+
+**Endpoint:** `POST /auth/refresh-token`
+
+**Request:**
+```json
+{
+  "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "refresh_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "message": "Token refreshed successfully"
+}
+```
+
+**Errors:**
+- `400` - Invalid request body
+- `401` - Invalid or expired refresh token
+- `500` - Failed to generate tokens
+
+---
+
+## User
+
+### Get User Context
+
+Get current user information, current brand, and all brands.
+
+**Endpoint:** `GET /me`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "user": {
+    "id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+    "phone_number": "+8562058635474",
+    "current_brand_id": "550e8400-e29b-41d4-a716-446655440000",
+    "created_at": "2025-11-27T14:01:10Z",
+    "updated_at": "2025-11-27T14:01:10Z"
+  },
+  "current_brand": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "My Coffee Shop",
+    "industry": "Food & Beverage",
+    "tone": "Friendly",
+    "logo_url": "https://s3.amazonaws.com/...",
+    "subscription_status": "trial",
+    "created_at": "2025-11-27T14:05:00Z",
+    "updated_at": "2025-11-27T14:05:00Z"
+  },
+  "brands": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "name": "My Coffee Shop",
+      ...
+    },
+    {
+      "id": "660f9511-f39c-52e5-b827-557766551111",
+      "name": "My Bakery",
+      ...
+    }
+  ],
+  "total_brands": 2
+}
+```
+
+**Use Case:**
+- Get all user context in one call
+- Initialize app with user data
+- Show current brand in UI
+
+**Errors:**
+- `401` - Unauthorized (missing or invalid token)
+- `404` - User not found
+
+---
+
+## Brands
+
+### List Brands
+
+Get all brands for authenticated user.
+
+**Endpoint:** `GET /brands`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440000",
+      "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+      "name": "My Coffee Shop",
+      "industry": "Food & Beverage",
+      "tone": "Friendly",
+      "logo_url": "https://s3.amazonaws.com/...",
+      "subscription_status": "trial",
+      "created_at": "2025-11-27T14:05:00Z",
+      "updated_at": "2025-11-27T14:05:00Z",
+      "assets": [
+        {
+          "id": "asset-uuid",
+          "type": "logo",
+          "url": "https://s3.amazonaws.com/..."
+        }
+      ]
+    }
+  ],
+  "count": 1
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands');
+const { data, count } = await response.json();
+data.forEach(brand => console.log(brand.id, brand.name));
+```
+
+**Errors:**
+- `401` - Unauthorized
+- `500` - Failed to fetch brands
+
+---
+
+### Get Brand
+
+Get a specific brand by ID.
+
+**Endpoint:** `GET /brands/:id`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Examples:**
+```bash
+# Using specific UUID
+GET /brands/550e8400-e29b-41d4-a716-446655440000
+
+# Using "current" keyword (gets user's currently selected brand)
+GET /brands/current
+```
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "name": "My Coffee Shop",
+  "industry": "Food & Beverage",
+  "tone": "Friendly",
+  "logo_url": "https://s3.amazonaws.com/...",
+  "subscription_status": "trial",
+  "created_at": "2025-11-27T14:05:00Z",
+  "updated_at": "2025-11-27T14:05:00Z",
+  "assets": [...],
+  "social_connections": [...]
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current');
+const brand = await response.json();
+console.log(brand.id, brand.name); // Direct access!
+```
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found or access denied
+
+---
+
+### Get Current Brand
+
+Get user's currently selected brand.
+
+**Endpoint:** `GET /brands/current`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "My Coffee Shop",
+  "industry": "Food & Beverage",
+  "tone": "Friendly",
+  "logo_url": "https://s3.amazonaws.com/...",
+  "subscription_status": "trial",
+  "created_at": "2025-11-27T14:05:00Z",
+  "assets": [...],
+  "social_connections": [...]
+}
+```
+
+**Errors:**
+- `401` - Unauthorized
+- `404` - No current brand selected (user has no brands)
+
+---
+
+### Create Brand
+
+Create a new brand profile.
+
+**Endpoint:** `POST /brands`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "name": "My Coffee Shop",
+  "industry": "Food & Beverage",
+  "tone": "Friendly",
+  "logo_url": "https://example.com/logo.png"
+}
+```
+
+**Required Fields:**
+- `name` (string) - Brand name
+
+**Optional Fields:**
+- `industry` (string) - Business industry
+- `tone` (string) - Brand tone/voice
+- `logo_url` (string) - Logo URL
+
+**Response:** `201 Created` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "name": "My Coffee Shop",
+  "industry": "Food & Beverage",
+  "tone": "Friendly",
+  "logo_url": "https://example.com/logo.png",
+  "subscription_status": "trial",
+  "created_at": "2025-11-27T14:05:00Z",
+  "updated_at": "2025-11-27T14:05:00Z",
+  "is_current": true
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands', {
+  method: 'POST',
+  body: JSON.stringify({ name: 'My Coffee Shop' })
+});
+const brand = await response.json();
+console.log(brand.id); // ✅ Direct access to ID!
+console.log(brand.is_current); // ✅ Know if auto-selected
+```
+
+**Note:** First brand is automatically selected as current brand (`is_current: true`).
+
+**Errors:**
+- `400` - Invalid request body or missing name
+- `401` - Unauthorized
+- `500` - Failed to create brand
+
+---
+
+### Update Brand
+
+Update an existing brand.
+
+**Endpoint:** `PUT /brands/:id`
+
+**Parameters:**
+- `:id` - Brand UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "name": "Updated Coffee Shop Name",
+  "industry": "Coffee & Tea",
+  "tone": "Professional",
+  "logo_url": "https://example.com/new-logo.png"
+}
+```
+
+**All fields are optional** - only include fields you want to update.
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "name": "Updated Coffee Shop Name",
+  "industry": "Coffee & Tea",
+  "tone": "Professional",
+  "logo_url": "https://example.com/new-logo.png",
+  "subscription_status": "trial",
+  "created_at": "2025-11-27T14:05:00Z",
+  "updated_at": "2025-11-27T14:10:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/brands/${brandId}`, {
+  method: 'PUT',
+  body: JSON.stringify({ name: 'New Name' })
+});
+const brand = await response.json();
+console.log(brand.updated_at); // ✅ See latest timestamp
+```
+
+**Errors:**
+- `400` - Invalid brand ID or request body
+- `401` - Unauthorized
+- `404` - Brand not found or access denied
+- `500` - Failed to update brand
+
+---
+
+### Delete Brand
+
+Delete a brand and all related data.
+
+**Endpoint:** `DELETE /brands/:id`
+
+**Parameters:**
+- `:id` - Brand UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `204 No Content` ✨ **NO BODY (REST STANDARD)**
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/brands/${brandId}`, {
+  method: 'DELETE'
+});
+if (response.status === 204) {
+  console.log('✅ Brand deleted successfully');
+}
+```
+
+**Cascade Deletion:**
+- All brand assets are deleted
+- All social connections are removed
+- All posts are deleted
+- All payment transactions are preserved (for audit)
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found or access denied
+- `500` - Failed to delete brand
+
+---
+
+### Select Brand as Current
+
+Set a brand as the user's currently selected brand.
+
+**Endpoint:** `POST /brands/:id/select`
+
+**Parameters:**
+- `:id` - Brand UUID to select
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "name": "My Coffee Shop",
+  "industry": "Food & Beverage",
+  "tone": "Friendly",
+  "logo_url": "https://s3.amazonaws.com/...",
+  "subscription_status": "trial",
+  "created_at": "2025-11-27T14:05:00Z",
+  "updated_at": "2025-11-27T14:05:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/brands/${brandId}/select`, {
+  method: 'POST'
+});
+const brand = await response.json();
+console.log(brand.name); // ✅ Direct access to selected brand
+```
+
+**Use Case:**
+- User switches between multiple brands (like Facebook Pages)
+- Selection persists across all devices
+- All `/brands/current/*` calls now use this brand
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found or access denied
+- `500` - Failed to select brand
+
+---
+
+## Assets
+
+### Upload Asset
+
+Upload a brand asset (logo or product photo).
+
+**Endpoint:** `POST /brands/:id/assets`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: multipart/form-data
+```
+
+**Form Data:**
+- `file` (file) - Image file (required, max 10MB)
+- `type` (string) - Asset type: "logo" or "product" (optional, default: "product")
+
+**Example using cURL:**
+```bash
+curl -X POST http://localhost:8080/api/v1/brands/current/assets \
+  -H "Authorization: Bearer YOUR_TOKEN" \
+  -F "file=@/path/to/image.jpg" \
+  -F "type=logo"
+```
+
+**Response:** `201 Created` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "asset-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "s3_key": "brands/550e8400.../logo/image.jpg",
+  "url": "https://s3.amazonaws.com/bucket/brands/550e8400.../logo/image.jpg",
+  "type": "logo",
+  "created_at": "2025-11-27T14:10:00Z",
+  "updated_at": "2025-11-27T14:10:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const formData = new FormData();
+formData.append('file', file);
+formData.append('type', 'logo');
+
+const response = await fetch('/api/v1/brands/current/assets', {
+  method: 'POST',
+  body: formData
+});
+const asset = await response.json();
+console.log(asset.id, asset.url); // ✅ Direct access!
+```
+
+**File Requirements:**
+- Max size: 10MB
+- Supported formats: JPG, PNG, GIF, WebP
+- Type: "logo" or "product"
+
+**Behavior:**
+- If type is "logo", brand's `logo_url` is automatically updated
+- Files are stored in S3 with organized folder structure
+
+**Errors:**
+- `400` - Invalid brand ID, no file, or file too large
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to upload to S3 or save record
+
+---
+
+### List Assets
+
+Get all assets for a brand.
+
+**Endpoint:** `GET /brands/:id/assets`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Query Parameters:**
+- `type` (optional) - Filter by type: "logo" or "product"
+
+**Examples:**
+```bash
+# Get all assets for current brand
+GET /brands/current/assets
+
+# Get only product photos
+GET /brands/current/assets?type=product
+
+# Get assets for specific brand
+GET /brands/550e8400-e29b-41d4-a716-446655440000/assets
+```
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **USES "data" KEY**
+```json
+{
+  "data": [
+    {
+      "id": "asset-uuid-1",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "s3_key": "brands/.../logo/logo.jpg",
+      "url": "https://s3.amazonaws.com/.../logo.jpg",
+      "type": "logo",
+      "created_at": "2025-11-27T14:10:00Z"
+    },
+    {
+      "id": "asset-uuid-2",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "s3_key": "brands/.../product/product1.jpg",
+      "url": "https://s3.amazonaws.com/.../product1.jpg",
+      "type": "product",
+      "created_at": "2025-11-27T14:15:00Z"
+    }
+  ],
+  "count": 2
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/assets');
+const { data, count } = await response.json();
+data.forEach(asset => console.log(asset.url)); // ✅ Iterate "data"
+```
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to fetch assets
+
+---
+
+### Delete Asset
+
+Delete a brand asset.
+
+**Endpoint:** `DELETE /brands/:id/assets/:asset_id`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+- `:asset_id` - Asset UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `204 No Content` ✨ **NO BODY (REST STANDARD)**
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/brands/current/assets/${assetId}`, {
+  method: 'DELETE'
+});
+if (response.status === 204) {
+  console.log('✅ Asset deleted successfully');
+}
+```
+
+**Behavior:**
+- File is deleted from S3
+- Database record is removed
+- If logo is deleted, brand's `logo_url` may need updating
+
+**Errors:**
+- `400` - Invalid brand ID or asset ID
+- `401` - Unauthorized
+- `404` - Brand or asset not found
+- `500` - Failed to delete asset
+
+---
+
+## Posts
+
+### List Posts
+
+Get all posts for authenticated user.
+
+**Endpoint:** `GET /posts`
+
+**Query Parameters:**
+- `brand_id` (optional) - Filter by brand UUID
+- `status` (optional) - Filter by status: "draft", "approved", "posted", "failed"
+- `platform` (optional) - Filter by platform: "facebook", "instagram", "tiktok"
+
+**Examples:**
+```bash
+# Get all posts
+GET /posts
+
+# Get only draft posts
+GET /posts?status=draft
+
+# Get posts for specific brand
+GET /posts?brand_id=550e8400-e29b-41d4-a716-446655440000
+
+# Get approved Facebook posts
+GET /posts?status=approved&platform=facebook
+```
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **USES "data" KEY**
+```json
+{
+  "data": [
+    {
+      "id": "post-uuid",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "scheduled_time": "2025-12-01T10:00:00Z",
+      "status": "draft",
+      "image_url": "https://s3.amazonaws.com/.../post-image.jpg",
+      "caption": "Check out our new coffee blend!",
+      "platform_target": "facebook",
+      "external_post_id": null,
+      "created_at": "2025-11-27T14:20:00Z",
+      "updated_at": "2025-11-27T14:20:00Z",
+      "brand": {
+        "id": "550e8400-e29b-41d4-a716-446655440000",
+        "name": "My Coffee Shop"
+      }
+    }
+  ],
+  "count": 1
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/posts?status=draft');
+const { data, count } = await response.json();
+data.forEach(post => console.log(post.id, post.caption));
+```
+
+**Post Status:**
+- `draft` - Created but not approved
+- `approved` - Approved, waiting for scheduled time
+- `posted` - Successfully posted to social media
+- `failed` - Failed to post
+
+**Errors:**
+- `401` - Unauthorized
+- `500` - Failed to fetch posts
+
+---
+
+### Create Post
+
+Create a new social media post.
+
+**Endpoint:** `POST /posts`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "scheduled_time": "2025-12-01T10:00:00Z",
+  "caption": "Check out our new coffee blend!",
+  "platform_target": "facebook",
+  "image_url": "https://s3.amazonaws.com/.../image.jpg"
+}
+```
+
+**Required Fields:**
+- `brand_id` (string) - Brand UUID
+- `scheduled_time` (string) - ISO 8601 datetime (must be in future)
+- `platform_target` (string) - "facebook", "instagram", or "tiktok"
+
+**Optional Fields:**
+- `caption` (string) - Post caption
+- `image_url` (string) - Image URL
+
+**Response:** `201 Created` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "post-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "scheduled_time": "2025-12-01T10:00:00Z",
+  "status": "draft",
+  "caption": "Check out our new coffee blend!",
+  "platform_target": "facebook",
+  "image_url": "https://s3.amazonaws.com/.../image.jpg",
+  "created_at": "2025-11-27T14:20:00Z",
+  "updated_at": "2025-11-27T14:20:00Z",
+  "brand": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "My Coffee Shop"
+  }
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/posts', {
+  method: 'POST',
+  body: JSON.stringify(postData)
+});
+const post = await response.json();
+console.log(post.id); // ✅ Direct access to ID!
+```
+
+**Validation:**
+- Scheduled time must be in the future
+- Platform must be "facebook", "instagram", or "tiktok"
+- Brand must belong to authenticated user
+
+**Errors:**
+- `400` - Invalid request or validation failed
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to create post
+
+---
+
+### Get Post
+
+Get a specific post by ID.
+
+**Endpoint:** `GET /posts/:id`
+
+**Parameters:**
+- `:id` - Post UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "post-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "scheduled_time": "2025-12-01T10:00:00Z",
+  "status": "draft",
+  "caption": "Check out our new coffee blend!",
+  "platform_target": "facebook",
+  "image_url": "https://s3.amazonaws.com/.../image.jpg",
+  "external_post_id": null,
+  "created_at": "2025-11-27T14:20:00Z",
+  "updated_at": "2025-11-27T14:20:00Z",
+  "brand": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "My Coffee Shop"
+  }
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/posts/${postId}`);
+const post = await response.json();
+console.log(post.caption, post.status); // ✅ Direct access
+```
+
+**Errors:**
+- `400` - Invalid post ID
+- `401` - Unauthorized
+- `404` - Post not found or access denied
+- `500` - Internal error
+
+---
+
+### Update Post
+
+Update an existing post.
+
+**Endpoint:** `PUT /posts/:id`
+
+**Parameters:**
+- `:id` - Post UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "scheduled_time": "2025-12-02T10:00:00Z",
+  "caption": "Updated caption!",
+  "platform_target": "instagram",
+  "image_url": "https://s3.amazonaws.com/.../new-image.jpg",
+  "status": "draft"
+}
+```
+
+**All fields are optional** - only include fields to update.
+
+**Restrictions:**
+- Cannot update posts with status "posted"
+- Scheduled time must be in future if provided
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "post-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "scheduled_time": "2025-12-02T10:00:00Z",
+  "caption": "Updated caption!",
+  "platform_target": "instagram",
+  "image_url": "https://s3.amazonaws.com/.../new-image.jpg",
+  "status": "draft",
+  "created_at": "2025-11-27T14:20:00Z",
+  "updated_at": "2025-11-27T14:25:00Z",
+  "brand": {...}
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/posts/${postId}`, {
+  method: 'PUT',
+  body: JSON.stringify({ caption: 'New caption' })
+});
+const post = await response.json();
+console.log(post.updated_at); // ✅ See latest timestamp
+```
+
+**Errors:**
+- `400` - Invalid request or cannot update posted post
+- `401` - Unauthorized
+- `404` - Post not found
+- `500` - Failed to update post
+
+---
+
+### Approve Post
+
+Approve a draft post for publishing.
+
+**Endpoint:** `PATCH /posts/:id/approve`
+
+**Parameters:**
+- `:id` - Post UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "post-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "scheduled_time": "2025-12-01T10:00:00Z",
+  "status": "approved",
+  "caption": "Check out our new coffee blend!",
+  "platform_target": "facebook",
+  "image_url": "https://s3.amazonaws.com/.../image.jpg",
+  "created_at": "2025-11-27T14:20:00Z",
+  "updated_at": "2025-11-27T14:30:00Z",
+  "brand": {...}
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/posts/${postId}/approve`, {
+  method: 'PATCH'
+});
+const post = await response.json();
+console.log(post.status); // ✅ "approved"
+```
+
+**Behavior:**
+- Changes status from "draft" to "approved"
+- Post will be published at scheduled_time by background job
+- Only draft posts can be approved
+
+**Errors:**
+- `400` - Post is not in draft status
+- `401` - Unauthorized
+- `404` - Post not found
+- `500` - Failed to approve post
+
+---
+
+### Regenerate Post (AI)
+
+Trigger AI to regenerate content for a post.
+
+**Endpoint:** `POST /posts/:id/regenerate`
+
+**Parameters:**
+- `:id` - Post UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "message": "Post regeneration queued. AI will generate new content shortly.",
+  "post": {
+    "id": "post-uuid",
+    ...
+  }
+}
+```
+
+**Behavior:**
+- Only works for draft posts
+- Queues AI job to regenerate content
+- New caption and image will be generated
+
+**Requires:**
+- GEMINI_API_KEY must be configured
+- Brand must have proper context (industry, tone)
+
+**Errors:**
+- `400` - Post is not in draft status
+- `401` - Unauthorized
+- `404` - Post not found
+- `500` - Failed to queue regeneration
+
+---
+
+### Delete Post
+
+Delete a post.
+
+**Endpoint:** `DELETE /posts/:id`
+
+**Parameters:**
+- `:id` - Post UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `204 No Content` ✨ **NO BODY (REST STANDARD)**
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/posts/${postId}`, {
+  method: 'DELETE'
+});
+if (response.status === 204) {
+  console.log('✅ Post deleted successfully');
+}
+```
+
+**Errors:**
+- `400` - Invalid post ID
+- `401` - Unauthorized
+- `404` - Post not found
+- `500` - Failed to delete post
+
+---
+
+## Social Connections
+
+### Get OAuth Connect URL
+
+Get OAuth URL to connect social media account.
+
+**Endpoint:** `GET /brands/:id/social/:platform/connect`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+- `:platform` - "facebook", "instagram", or "tiktok"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "url": "https://www.facebook.com/v12.0/dialog/oauth?client_id=...&redirect_uri=...",
+  "platform": "facebook",
+  "state": "encrypted-state-token",
+  "message": "Complete authentication in the browser"
+}
+```
+
+**Usage:**
+1. Get connect URL from this endpoint
+2. Redirect user to `url` in browser
+3. User authorizes your app on platform
+4. Platform redirects to your callback URL
+5. Call callback endpoint with received code
+
+**Errors:**
+- `400` - Invalid brand ID or platform
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to generate URL
+
+---
+
+### Handle OAuth Callback
+
+Handle OAuth callback after user authorization.
+
+**Endpoint:** `POST /brands/:id/social/:platform/callback`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+- `:platform` - "facebook", "instagram", or "tiktok"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "code": "authorization-code-from-platform",
+  "state": "state-token-from-connect-url",
+  "provider_account_id": "facebook-page-id",
+  "provider_account_name": "My Coffee Shop Page",
+  "access_token": "platform-access-token"
+}
+```
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "connection-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "platform": "facebook",
+  "provider_account_id": "facebook-page-id",
+  "provider_account_name": "My Coffee Shop Page",
+  "connected_at": "2025-11-27T14:30:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/social/facebook/callback', {
+  method: 'POST',
+  body: JSON.stringify(callbackData)
+});
+const connection = await response.json();
+console.log(connection.id); // ✅ Direct access!
+```
+
+**Behavior:**
+- Exchanges code for access token
+- Stores encrypted token securely
+- Links social account to brand
+
+**Errors:**
+- `400` - Invalid code or state
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to connect account
+
+---
+
+### List Social Connections
+
+Get all social media connections for a brand.
+
+**Endpoint:** `GET /brands/:id/social`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **USES "data" KEY**
+```json
+{
+  "data": [
+    {
+      "id": "connection-uuid-1",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "platform": "facebook",
+      "provider_account_id": "facebook-page-id",
+      "provider_account_name": "My Coffee Shop Page",
+      "connected_at": "2025-11-27T14:30:00Z"
+    },
+    {
+      "id": "connection-uuid-2",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "platform": "instagram",
+      "provider_account_id": "instagram-account-id",
+      "provider_account_name": "@mycoffeeshop",
+      "connected_at": "2025-11-27T14:35:00Z"
+    }
+  ],
+  "count": 2
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/social');
+const { data, count } = await response.json();
+data.forEach(conn => console.log(conn.platform, conn.provider_account_name));
+```
+
+**Security:**
+- Access tokens are NOT returned (kept encrypted in DB)
+- Only metadata is shown
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to fetch connections
+
+---
+
+### Disconnect Social Account
+
+Remove social media connection.
+
+**Endpoint:** `DELETE /brands/:id/social/:connection_id`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+- `:connection_id` - Connection UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `204 No Content` ✨ **NO BODY (REST STANDARD)**
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/brands/current/social/${connectionId}`, {
+  method: 'DELETE'
+});
+if (response.status === 204) {
+  console.log('✅ Social account disconnected successfully');
+}
+```
+
+**Behavior:**
+- Removes connection from database
+- Encrypted token is deleted
+- Future posts cannot be published to this account
+
+**Errors:**
+- `400` - Invalid brand or connection ID
+- `401` - Unauthorized
+- `404` - Connection not found
+- `500` - Failed to disconnect
+
+---
+
+## Payments
+
+### Create Checkout Session
+
+Create a Phajay payment checkout session.
+
+**Endpoint:** `POST /brands/:id/checkout`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "plan": "premium",
+  "billing_cycle": "monthly"
+}
+```
+
+**Plans:**
+- `basic` - Basic features
+- `premium` - Premium features  
+- `enterprise` - Enterprise features
+
+**Billing Cycles:**
+- `monthly` - Billed monthly
+- `yearly` - Billed yearly (discounted)
+
+**Response:** `200 OK`
+```json
+{
+  "checkout_url": "https://payment.phajay.com/checkout/...",
+  "session_id": "session-id",
+  "amount": 2999,
+  "currency": "USD"
+}
+```
+
+**Usage:**
+1. Create checkout session
+2. Redirect user to `checkout_url`
+3. User completes payment
+4. Phajay sends webhook to your server
+5. Subscription is activated
+
+**Errors:**
+- `400` - Invalid plan or billing cycle
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to create checkout
+
+---
+
+### Get Subscription Status
+
+Get current subscription status for a brand.
+
+**Endpoint:** `GET /brands/:id/subscription`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "subscription_status": "active",
+  "plan": "premium",
+  "billing_cycle": "monthly",
+  "current_period_end": "2025-12-27T00:00:00Z",
+  "cancel_at_period_end": false
+}
+```
+
+**Subscription Status:**
+- `trial` - Free trial period
+- `active` - Active subscription
+- `past_due` - Payment failed
+- `canceled` - Subscription canceled
+- `expired` - Trial or subscription expired
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to fetch subscription
+
+---
+
+### Phajay Webhook
+
+Handle payment webhooks from Phajay (server-to-server).
+
+**Endpoint:** `POST /webhooks/phajay`
+
+**Headers:**
+```
+X-Phajay-Signature: webhook-signature
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "event": "payment.succeeded",
+  "data": {
+    "session_id": "session-id",
+    "amount": 2999,
+    "currency": "USD",
+    "metadata": {
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7"
+    }
+  }
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "received": true
+}
+```
+
+**Events:**
+- `payment.succeeded` - Payment completed
+- `payment.failed` - Payment failed
+- `subscription.created` - Subscription created
+- `subscription.updated` - Subscription updated
+- `subscription.canceled` - Subscription canceled
+
+**Security:**
+- Signature is verified using webhook secret
+- Only accepts requests from Phajay IPs
+- Idempotent (duplicate webhooks ignored)
+
+---
+
+## Error Codes
+
+All error responses follow this format:
+
+```json
+{
+  "error": "Error message describing what went wrong"
+}
+```
+
+### HTTP Status Codes
+
+| Code | Meaning | When it happens |
+|------|---------|----------------|
+| 200 | OK | Request successful |
+| 201 | Created | Resource created successfully |
+| 204 | No Content | Resource deleted successfully (no body) |
+| 400 | Bad Request | Invalid request data or validation failed |
+| 401 | Unauthorized | Missing, invalid, or expired token |
+| 404 | Not Found | Resource doesn't exist or access denied |
+| 429 | Too Many Requests | Rate limit exceeded |
+| 500 | Internal Server Error | Server-side error occurred |
+
+### Common Error Examples
+
+**Invalid Token:**
+```json
+{
+  "error": "missing or invalid token"
+}
+```
+
+**Validation Error:**
+```json
+{
+  "error": "Brand name is required"
+}
+```
+
+**Resource Not Found:**
+```json
+{
+  "error": "Brand not found"
+}
+```
+
+**Rate Limited:**
+```json
+{
+  "error": "rate limit exceeded: maximum 5 OTP requests per 1 hours",
+  "reset_in": "45 minutes"
+}
+```
+
+---
+
+## Rate Limiting
+
+### OTP Rate Limiting
+
+**Limits:**
+- 5 OTP requests per hour per phone number (configurable)
+- 3 verification attempts per OTP (configurable)
+
+**Headers in Response:**
+```
+X-RateLimit-Limit: 5
+X-RateLimit-Remaining: 2
+X-RateLimit-Reset: 1701097200
+```
+
+**When Limited:**
+```json
+{
+  "error": "rate limit exceeded: maximum 5 OTP requests per 1 hours",
+  "reset_in": "45 minutes"
+}
+```
+
+### Global Rate Limiting
+
+**Recommended (implement in reverse proxy):**
+- 100 requests per minute per IP
+- 1000 requests per hour per user
+
+---
+
+## 🚀 Quick Start Examples
+
+### Complete Workflow
+
+```bash
+# 1. Request OTP
+curl -X POST http://localhost:8080/api/v1/auth/request-otp \
+  -H "Content-Type: application/json" \
+  -d '{"phone_number": "+8562058635474"}'
+
+# 2. Check server logs for OTP code
+# Look for: 📱 [SMS] Sending OTP to +8562058635474: 161894
+
+# 3. Verify OTP
+curl -X POST http://localhost:8080/api/v1/auth/verify-otp \
+  -H "Content-Type: application/json" \
+  -d '{"phone_number": "+8562058635474", "code": "161894"}'
+
+# Response includes access_token - save it!
+TOKEN="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+# 4. Get user context
+curl http://localhost:8080/api/v1/me \
+  -H "Authorization: Bearer $TOKEN"
+
+# 5. Create a brand (ID returned directly!)
+curl -X POST http://localhost:8080/api/v1/brands \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "My Coffee Shop", "industry": "Food & Beverage", "tone": "Friendly"}'
+
+# Response: { "id": "550e8400-...", "name": "...", "is_current": true }
+# ✅ ID is directly accessible!
+
+# 6. Get current brand (auto-selected)
+curl http://localhost:8080/api/v1/brands/current \
+  -H "Authorization: Bearer $TOKEN"
+
+# 7. List assets for current brand
+curl http://localhost:8080/api/v1/brands/current/assets \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response: { "data": [...], "count": 5 }
+# ✅ Use "data" key to iterate!
+
+# 8. Create a post (ID returned directly!)
+curl -X POST http://localhost:8080/api/v1/posts \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "brand_id": "YOUR_BRAND_ID",
+    "scheduled_time": "2025-12-01T10:00:00Z",
+    "caption": "Test post",
+    "platform_target": "facebook"
+  }'
+
+# Response: { "id": "post-uuid", "caption": "...", "status": "draft" }
+# ✅ ID is directly accessible!
+
+# 9. Delete a post (204 No Content)
+curl -X DELETE http://localhost:8080/api/v1/posts/POST_ID \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response: 204 No Content (empty body)
+# ✅ Check status code only!
+```
+
+### Frontend Integration Examples
+
+```javascript
+// ✅ Create Brand - Direct ID Access
+const createBrand = async (name) => {
+  const response = await fetch('/api/v1/brands', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ name })
+  });
+  
+  const brand = await response.json();
+  console.log(brand.id); // ✅ Direct access!
+  console.log(brand.is_current); // ✅ Know if auto-selected
+  return brand;
+};
+
+// ✅ List Assets - Use "data" key
+const listAssets = async () => {
+  const response = await fetch('/api/v1/brands/current/assets', {
+    headers: { 'Authorization': `Bearer ${token}` }
+  });
+  
+  const { data, count } = await response.json();
+  console.log(`Found ${count} assets`);
+  data.forEach(asset => console.log(asset.id, asset.url));
+  return data;
+};
+
+// ✅ Delete Brand - Check status code
+const deleteBrand = async (brandId) => {
+  const response = await fetch(`/api/v1/brands/${brandId}`, {
+    method: 'DELETE',
+    headers: { 'Authorization': `Bearer ${token}` }
+  });
+  
+  if (response.status === 204) {
+    console.log('✅ Brand deleted successfully');
+    return true;
+  }
+  return false;
+};
+
+// ✅ Create Post - Direct ID Access
+const createPost = async (postData) => {
+  const response = await fetch('/api/v1/posts', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(postData)
+  });
+  
+  const post = await response.json();
+  console.log(post.id); // ✅ Direct access!
+  console.log(post.status); // ✅ "draft"
+  return post;
+};
+```
+
+---
+
+## 📝 Key Changes from v1.0.0
+
+### ✨ New in v2.0.0 - REST Standard Compliance
+
+1. **Resource Creation (POST)** - Returns resource directly (no wrappers)
+   - `POST /brands` → Returns brand with `id` directly accessible
+   - `POST /posts` → Returns post with `id` directly accessible
+   - `POST /brands/:id/assets` → Returns asset with `id` directly accessible
+
+2. **Resource Updates (PUT/PATCH)** - Returns updated resource directly
+   - `PUT /brands/:id` → Returns updated brand
+   - `PUT /posts/:id` → Returns updated post
+   - `PATCH /posts/:id/approve` → Returns approved post
+
+3. **Resource Deletion (DELETE)** - Returns 204 No Content
+   - `DELETE /brands/:id` → 204 (no body)
+   - `DELETE /posts/:id` → 204 (no body)
+   - `DELETE /brands/:id/assets/:asset_id` → 204 (no body)
+   - `DELETE /brands/:id/social/:connection_id` → 204 (no body)
+
+4. **Collections (GET list)** - Uses `data` key consistently
+   - `GET /brands` → `{ "data": [...], "count": N }`
+   - `GET /posts` → `{ "data": [...], "count": N }`
+   - `GET /brands/:id/assets` → `{ "data": [...], "count": N }`
+   - `GET /brands/:id/social` → `{ "data": [...], "count": N }`
+
+5. **Frontend Benefits**
+   - ✅ Consistent access pattern: `response.id`, `response.name`
+   - ✅ Consistent lists: `response.data.forEach(item => ...)`
+   - ✅ Consistent deletes: `response.status === 204`
+   - ✅ No more nested wrappers: No `response.brand.id`, just `response.id`
+
+---
+
+## Support
+
+**Documentation:** https://docs.yourapp.com  
+**API Status:** https://status.yourapp.com  
+**Support:** support@yourapp.com
+
+---
+
+**Last Updated:** 2025-11-27  
+**Version:** 2.0.0 - REST Standard Compliant  
+**Follows:** Stripe, GitHub, Shopify patterns

@@ -80,8 +80,9 @@ func (h *PostHandler) ListPosts(c *fiber.Ctx) error {
 
 	log.Printf("✅ [POST] ListPosts - Found %d posts for user: %s", len(posts), userID)
 
+	// Return list with data/count format (REST standard for collections)
 	return c.JSON(fiber.Map{
-		"posts": posts,
+		"data":  posts,
 		"count": len(posts),
 	})
 }
@@ -161,10 +162,10 @@ func (h *PostHandler) CreatePost(c *fiber.Ctx) error {
 	// Load brand relationship
 	db.Preload("Brand").First(&post, post.ID)
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"message": "Post created successfully",
-		"post":    post,
-	})
+	log.Printf("✅ [POST] CreatePost - Post created: %s", post.ID)
+
+	// Return post directly (REST standard)
+	return c.Status(fiber.StatusCreated).JSON(post)
 }
 
 // GetPost returns a single post by ID
@@ -199,9 +200,8 @@ func (h *PostHandler) GetPost(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{
-		"post": post,
-	})
+	// Return post directly (REST standard)
+	return c.JSON(post)
 }
 
 // UpdatePost updates a post
@@ -304,10 +304,8 @@ func (h *PostHandler) UpdatePost(c *fiber.Ctx) error {
 	// Reload with relationships
 	db.Preload("Brand").First(&post, post.ID)
 
-	return c.JSON(fiber.Map{
-		"message": "Post updated successfully",
-		"post":    post,
-	})
+	// Return post directly (REST standard)
+	return c.JSON(post)
 }
 
 // ApprovePost approves a draft post
@@ -359,10 +357,8 @@ func (h *PostHandler) ApprovePost(c *fiber.Ctx) error {
 	// Reload with relationships
 	db.Preload("Brand").First(&post, post.ID)
 
-	return c.JSON(fiber.Map{
-		"message": "Post approved successfully",
-		"post":    post,
-	})
+	// Return post directly (REST standard)
+	return c.JSON(post)
 }
 
 // RegeneratePost regenerates AI content for a post
@@ -455,7 +451,6 @@ func (h *PostHandler) DeletePost(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.JSON(fiber.Map{
-		"message": "Post deleted successfully",
-	})
+	// Return 204 No Content (REST standard for successful deletion)
+	return c.SendStatus(fiber.StatusNoContent)
 }

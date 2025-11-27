@@ -162,6 +162,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 		cfg.Security.OTPRateLimitHours,
 		cfg.Security.EnableRateLimiting,
 	)
+	userHandler := handlers.NewUserHandler()
 	brandHandler := handlers.NewBrandHandler()
 	assetHandler := handlers.NewAssetHandler(s3Service)
 	postHandler := handlers.NewPostHandler()
@@ -185,10 +186,15 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// --- Protected Routes (require authentication) ---
 
+	// User context endpoint
+	v1.Get("/me", authMiddleware, userHandler.GetMe)
+
 	// Brand endpoints
 	brands := v1.Group("/brands", authMiddleware)
 	brands.Get("/", brandHandler.ListBrands)
 	brands.Post("/", brandHandler.CreateBrand)
+	brands.Get("/current", brandHandler.GetCurrentBrand) // Get current brand
+	brands.Post("/:id/select", brandHandler.SelectBrand) // Select a brand as current
 	brands.Get("/:id", brandHandler.GetBrand)
 	brands.Put("/:id", brandHandler.UpdateBrand)
 	brands.Delete("/:id", brandHandler.DeleteBrand)

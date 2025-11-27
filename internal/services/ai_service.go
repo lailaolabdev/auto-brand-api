@@ -123,6 +123,38 @@ func (s *AIService) GenerateContent(ctx context.Context, req *ContentGenerationR
 	return &content, nil
 }
 
+// GenerateText generates text content from a simple prompt (for content plans)
+func (s *AIService) GenerateText(ctx context.Context, prompt string) (string, error) {
+	if s.geminiClient == nil {
+		return "", fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
+	}
+
+	// Use Gemini Pro model
+	model := s.geminiClient.GenerativeModel("gemini-1.5-pro")
+
+	// Configure for creative content
+	model.SetTemperature(0.9)
+	model.SetTopK(40)
+	model.SetTopP(0.95)
+	model.SetMaxOutputTokens(500)
+
+	// Generate content
+	resp, err := model.GenerateContent(ctx, genai.Text(prompt))
+	if err != nil {
+		return "", fmt.Errorf("failed to generate text: %w", err)
+	}
+
+	// Parse response
+	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
+		return "", fmt.Errorf("no content generated")
+	}
+
+	// Extract text response
+	text := fmt.Sprintf("%v", resp.Candidates[0].Content.Parts[0])
+
+	return text, nil
+}
+
 // GenerateImage generates an image using AI (placeholder for now)
 func (s *AIService) GenerateImage(ctx context.Context, description string) (string, error) {
 	if s.apiKey == "" {

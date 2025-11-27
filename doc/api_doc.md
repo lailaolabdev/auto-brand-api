@@ -15,10 +15,11 @@
 3. [Brands](#brands)
 4. [Assets](#assets)
 5. [Posts](#posts)
-6. [Social Connections](#social-connections)
-7. [Payments](#payments)
-8. [Error Codes](#error-codes)
-9. [Rate Limiting](#rate-limiting)
+6. [Content Plans (AI Marketing Consultant)](#content-plans)
+7. [Social Connections](#social-connections)
+8. [Payments](#payments)
+9. [Error Codes](#error-codes)
+10. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -1192,6 +1193,554 @@ if (response.status === 204) {
 
 ---
 
+## Content Plans
+
+### 🎨 AI-Powered Marketing Consultant
+
+Content Plans allow you to generate complete content strategies with AI. Think of it as hiring a professional social media manager - you provide your goals and target audience, AI creates a complete posting schedule with captions and images.
+
+**Use Cases:**
+- Launch new product campaigns
+- Maintain consistent brand presence
+- Scale content creation without hiring
+- Test different marketing strategies
+
+**Packages:**
+- **7 Days** - Quick campaigns (7-14 posts)
+- **1 Month** - Monthly strategy (30 posts)
+- **3 Months** - Quarterly plan (90 posts)
+- **6 Months** - Long-term strategy (180 posts)
+
+---
+
+### Create Content Plan
+
+Generate an AI-powered content strategy with bulk posts.
+
+**Endpoint:** `POST /brands/:id/content-plan`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "goals": ["increase_awareness", "drive_sales"],
+  "content_themes": ["product_highlights", "brand_story", "tips"],
+  "target_audience": "Young professionals, 25-35, coffee enthusiasts",
+  "posting_times": ["08:00", "14:00"],
+  "duration": "1_month",
+  "posts_count": 30
+}
+```
+
+**Required Fields:**
+- `goals` (array) - Marketing goals
+  - Options: `"increase_awareness"`, `"drive_sales"`, `"engage_community"`, `"educate_audience"`, `"showcase_products"`
+- `content_themes` (array) - Content types to include
+  - Options: `"product_highlights"`, `"brand_story"`, `"tips"`, `"behind_the_scenes"`, `"customer_testimonials"`, `"promotional"`, `"educational"`, `"community"`
+- `target_audience` (string) - Description of target audience
+- `posting_times` (array) - Times to post (format: "HH:MM" in 24-hour)
+- `duration` (string) - Campaign duration
+  - Options: `"7_days"`, `"1_month"`, `"3_months"`, `"6_months"`
+- `posts_count` (number) - Number of posts to generate (1-200)
+
+**Response:** `201 Created` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "plan-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "goals": ["increase_awareness", "drive_sales"],
+  "content_themes": ["product_highlights", "brand_story", "tips"],
+  "target_audience": "Young professionals, 25-35, coffee enthusiasts",
+  "posting_times": ["08:00", "14:00"],
+  "duration": "1_month",
+  "posts_count": 30,
+  "posts_generated": 30,
+  "start_date": "2025-11-28T00:00:00Z",
+  "end_date": "2025-12-27T23:59:59Z",
+  "status": "completed",
+  "content_mix_map": {
+    "product_highlights": 12,
+    "brand_story": 10,
+    "tips": 8
+  },
+  "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T14:42:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/content-plan', {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    goals: ['increase_awareness', 'drive_sales'],
+    content_themes: ['product_highlights', 'tips'],
+    target_audience: 'Young professionals, 25-35',
+    posting_times: ['10:00', '15:00'],
+    duration: '1_month',
+    posts_count: 30
+  })
+});
+
+const plan = await response.json();
+console.log(plan.id); // ✅ Plan ID
+console.log(plan.posts_generated); // ✅ 30 posts created
+console.log(plan.content_mix_map); // ✅ See content distribution
+```
+
+**What Happens:**
+1. AI analyzes your brand (name, industry, tone)
+2. Creates content strategy based on goals and themes
+3. Distributes themes across duration (e.g., 12 product posts, 10 stories, 8 tips)
+4. Generates 30 unique captions using AI
+5. Schedules posts at optimal times
+6. Returns completed plan with all posts created
+
+**Processing Time:**
+- Small plans (7-14 posts): ~5-10 seconds
+- Medium plans (30 posts): ~15-30 seconds
+- Large plans (90+ posts): ~45-90 seconds
+
+**Generated Posts:**
+- All start with status: "draft"
+- Can be edited individually
+- Can be approved individually or in bulk
+- Can be deleted if not needed
+
+**Errors:**
+- `400` - Invalid request, duration, or posts count
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to generate content (AI error)
+
+---
+
+### List Content Plans
+
+Get all content plans for a brand.
+
+**Endpoint:** `GET /brands/:id/content-plans`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **USES "data" KEY**
+```json
+{
+  "data": [
+    {
+      "id": "plan-uuid-1",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "goals": ["increase_awareness"],
+      "content_themes": ["product_highlights", "tips"],
+      "duration": "1_month",
+      "posts_count": 30,
+      "start_date": "2025-11-01T00:00:00Z",
+      "end_date": "2025-11-30T23:59:59Z",
+      "status": "completed",
+      "created_at": "2025-11-01T10:00:00Z"
+    },
+    {
+      "id": "plan-uuid-2",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "goals": ["drive_sales"],
+      "content_themes": ["promotional", "product_highlights"],
+      "duration": "7_days",
+      "posts_count": 14,
+      "start_date": "2025-12-01T00:00:00Z",
+      "end_date": "2025-12-07T23:59:59Z",
+      "status": "completed",
+      "created_at": "2025-12-01T09:00:00Z"
+    }
+  ],
+  "count": 2
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/content-plans');
+const { data, count } = await response.json();
+console.log(`Found ${count} content plans`);
+data.forEach(plan => {
+  console.log(`${plan.duration}: ${plan.posts_count} posts`);
+});
+```
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to fetch plans
+
+---
+
+### Get Content Plan
+
+Get details of a specific content plan.
+
+**Endpoint:** `GET /content-plans/:plan_id`
+
+**Parameters:**
+- `:plan_id` - Plan UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "plan-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "goals": ["increase_awareness", "drive_sales"],
+  "content_themes": ["product_highlights", "brand_story", "tips"],
+  "target_audience": "Young professionals, 25-35",
+  "posting_times": ["08:00", "14:00"],
+  "duration": "1_month",
+  "posts_count": 30,
+  "posts_generated": 30,
+  "start_date": "2025-11-28T00:00:00Z",
+  "end_date": "2025-12-27T23:59:59Z",
+  "status": "completed",
+  "content_mix_map": {
+    "product_highlights": 12,
+    "brand_story": 10,
+    "tips": 8
+  },
+  "created_at": "2025-11-27T14:40:00Z",
+  "brand": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "My Coffee Shop"
+  }
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/content-plans/${planId}`);
+const plan = await response.json();
+console.log(plan.posts_generated); // See how many posts created
+console.log(plan.content_mix_map); // See content distribution
+console.log(plan.status); // Check if completed/generating/failed
+```
+
+**Status Values:**
+- `pending` - Plan created, generation not started
+- `generating` - AI is currently generating posts
+- `completed` - All posts generated successfully
+- `failed` - Generation failed (check `error_message`)
+
+**Errors:**
+- `400` - Invalid plan ID
+- `401` - Unauthorized
+- `404` - Plan not found or access denied
+- `500` - Internal error
+
+---
+
+### Get Plan Posts
+
+Get all posts generated for a content plan.
+
+**Endpoint:** `GET /content-plans/:plan_id/posts`
+
+**Parameters:**
+- `:plan_id` - Plan UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **USES "data" KEY**
+```json
+{
+  "data": [
+    {
+      "id": "post-uuid-1",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "content_plan_id": "plan-uuid",
+      "theme": "product_highlights",
+      "auto_generated": true,
+      "scheduled_time": "2025-11-28T08:00:00Z",
+      "status": "draft",
+      "caption": "Start your morning right with our premium coffee blend! ☕\n\nFreshly roasted, ethically sourced, and crafted for coffee lovers.\n\n#CoffeeLovers #MorningCoffee #PremiumBlend",
+      "image_url": "https://s3.amazonaws.com/.../logo.jpg",
+      "platform_target": "facebook",
+      "created_at": "2025-11-27T14:41:00Z"
+    },
+    {
+      "id": "post-uuid-2",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "content_plan_id": "plan-uuid",
+      "theme": "tips",
+      "auto_generated": true,
+      "scheduled_time": "2025-11-28T14:00:00Z",
+      "status": "draft",
+      "caption": "☕ Pro Tip: The perfect water temperature for brewing coffee is 195-205°F (90-96°C).\n\nThis brings out the best flavors without burning the beans!\n\n#CoffeeTips #BaristaSecrets",
+      "image_url": "https://s3.amazonaws.com/.../logo.jpg",
+      "platform_target": "facebook",
+      "created_at": "2025-11-27T14:41:05Z"
+    }
+  ],
+  "count": 30
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/content-plans/${planId}/posts`);
+const { data, count } = await response.json();
+
+console.log(`Plan has ${count} posts`);
+data.forEach(post => {
+  console.log(`${post.theme}: ${post.caption.substring(0, 50)}...`);
+  console.log(`Scheduled: ${post.scheduled_time}`);
+});
+```
+
+**Post Fields:**
+- `content_plan_id` - Links post to plan
+- `theme` - Which theme this post represents
+- `auto_generated` - True (AI generated)
+- `status` - Always "draft" when created
+- All standard post fields
+
+**What You Can Do:**
+- Review all generated posts
+- Edit captions individually
+- Change scheduled times
+- Approve posts individually or in bulk
+- Delete posts you don't want
+- Regenerate specific posts
+
+**Errors:**
+- `400` - Invalid plan ID
+- `401` - Unauthorized
+- `404` - Plan not found
+- `500` - Failed to fetch posts
+
+---
+
+### Delete Content Plan
+
+Delete a content plan and all its generated posts.
+
+**Endpoint:** `DELETE /content-plans/:plan_id`
+
+**Parameters:**
+- `:plan_id` - Plan UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `204 No Content` ✨ **NO BODY (REST STANDARD)**
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/content-plans/${planId}`, {
+  method: 'DELETE'
+});
+if (response.status === 204) {
+  console.log('✅ Content plan and all posts deleted');
+}
+```
+
+**Cascade Deletion:**
+- All posts in this plan are deleted
+- Plan record is removed
+- Posts cannot be recovered
+
+**Warning:** This deletes ALL generated posts, including approved ones. Use with caution.
+
+**Errors:**
+- `400` - Invalid plan ID
+- `401` - Unauthorized
+- `404` - Plan not found
+- `500` - Failed to delete plan
+
+---
+
+### Content Themes Reference
+
+**Available Themes:**
+
+| Theme | Description | Best For |
+|-------|-------------|----------|
+| `product_highlights` | Showcase products, features, benefits | Product launches, sales |
+| `brand_story` | Share mission, values, journey | Building emotional connection |
+| `tips` | Educational content, how-tos | Establishing expertise |
+| `behind_the_scenes` | Show team, process, authenticity | Transparency, trust |
+| `customer_testimonials` | Social proof, reviews | Building credibility |
+| `promotional` | Sales, offers, events | Driving conversions |
+| `educational` | Industry insights, teaching | Thought leadership |
+| `community` | Engagement, conversations | Building community |
+
+**Content Mix Algorithm:**
+
+For 30 posts with 3 themes:
+- Primary theme (first): 40% = 12 posts
+- Secondary themes: Split remaining 60% = 9-10 posts each
+
+AI automatically:
+- ✅ Distributes themes evenly across duration
+- ✅ Avoids 3+ consecutive posts of same theme
+- ✅ Shuffles for natural variety
+- ✅ Schedules at specified times
+
+---
+
+### Example: Complete Content Plan Workflow
+
+```javascript
+// Step 1: Create content plan
+const createContentPlan = async () => {
+  const response = await fetch('/api/v1/brands/current/content-plan', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      goals: ['increase_awareness', 'drive_sales'],
+      content_themes: ['product_highlights', 'tips', 'brand_story'],
+      target_audience: 'Young professionals, 25-35, coffee enthusiasts',
+      posting_times: ['08:00', '14:00', '18:00'],
+      duration: '1_month',
+      posts_count: 30
+    })
+  });
+
+  const plan = await response.json();
+  console.log('✅ Plan created:', plan.id);
+  console.log('✅ Posts generated:', plan.posts_generated);
+  console.log('✅ Content mix:', plan.content_mix_map);
+  
+  return plan;
+};
+
+// Step 2: Review generated posts
+const reviewPosts = async (planId) => {
+  const response = await fetch(`/api/v1/content-plans/${planId}/posts`);
+  const { data, count } = await response.json();
+  
+  console.log(`📝 Reviewing ${count} posts:`);
+  data.forEach((post, index) => {
+    console.log(`\n${index + 1}. ${post.theme}`);
+    console.log(`   Caption: ${post.caption.substring(0, 100)}...`);
+    console.log(`   Scheduled: ${post.scheduled_time}`);
+  });
+  
+  return data;
+};
+
+// Step 3: Approve posts (individually or in bulk)
+const approvePost = async (postId) => {
+  const response = await fetch(`/api/v1/posts/${postId}/approve`, {
+    method: 'PATCH',
+    headers: { 'Authorization': `Bearer ${token}` }
+  });
+  
+  const post = await response.json();
+  console.log('✅ Post approved:', post.id);
+  return post;
+};
+
+// Step 4: Monitor plan
+const getStats = async (planId) => {
+  const response = await fetch(`/api/v1/content-plans/${planId}`);
+  const plan = await response.json();
+  
+  const postsResponse = await fetch(`/api/v1/content-plans/${planId}/posts`);
+  const { data: posts } = await postsResponse.json();
+  
+  const stats = {
+    total: posts.length,
+    draft: posts.filter(p => p.status === 'draft').length,
+    approved: posts.filter(p => p.status === 'approved').length,
+    posted: posts.filter(p => p.status === 'posted').length
+  };
+  
+  console.log('📊 Plan Stats:', stats);
+  return stats;
+};
+```
+
+---
+
+### Real-World Examples
+
+**Example 1: Product Launch Campaign (7 days)**
+```json
+{
+  "goals": ["showcase_products", "drive_sales"],
+  "content_themes": ["product_highlights", "promotional"],
+  "target_audience": "Existing customers, coffee enthusiasts",
+  "posting_times": ["09:00", "15:00"],
+  "duration": "7_days",
+  "posts_count": 14
+}
+```
+
+**Result:** 14 posts over 7 days, 2 per day, focused on new product
+
+---
+
+**Example 2: Brand Awareness Campaign (1 month)**
+```json
+{
+  "goals": ["increase_awareness", "engage_community"],
+  "content_themes": ["brand_story", "behind_the_scenes", "community"],
+  "target_audience": "New potential customers, 20-40 years old",
+  "posting_times": ["10:00"],
+  "duration": "1_month",
+  "posts_count": 30
+}
+```
+
+**Result:** 30 posts over 30 days, 1 per day, building brand connection
+
+---
+
+**Example 3: Educational Campaign (3 months)**
+```json
+{
+  "goals": ["educate_audience", "establish_expertise"],
+  "content_themes": ["tips", "educational", "product_highlights"],
+  "target_audience": "Coffee beginners and enthusiasts",
+  "posting_times": ["08:00", "16:00"],
+  "duration": "3_months",
+  "posts_count": 90
+}
+```
+
+**Result:** 90 posts over 3 months, establishing thought leadership
+
+---
+
 ## Social Connections
 
 ### Get OAuth Connect URL
@@ -1696,6 +2245,29 @@ curl -X DELETE http://localhost:8080/api/v1/posts/POST_ID \
 
 # Response: 204 No Content (empty body)
 # ✅ Check status code only!
+
+# 10. 🎨 NEW! Create AI-powered content plan (generates 30 posts!)
+curl -X POST http://localhost:8080/api/v1/brands/current/content-plan \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "goals": ["increase_awareness", "drive_sales"],
+    "content_themes": ["product_highlights", "tips"],
+    "target_audience": "Young professionals, 25-35",
+    "posting_times": ["10:00", "15:00"],
+    "duration": "1_month",
+    "posts_count": 30
+  }'
+
+# Response: Plan with 30 AI-generated posts!
+# { "id": "plan-uuid", "posts_generated": 30, "status": "completed" }
+
+# 11. Get all generated posts
+curl http://localhost:8080/api/v1/content-plans/PLAN_ID/posts \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response: { "data": [...30 posts], "count": 30 }
+# All posts have AI-generated captions and are scheduled!
 ```
 
 ### Frontend Integration Examples
@@ -1764,9 +2336,28 @@ const createPost = async (postData) => {
 
 ---
 
-## 📝 Key Changes from v1.0.0
+## 📝 Changelog
 
-### ✨ New in v2.0.0 - REST Standard Compliance
+### ✨ Version 2.1.0 - AI Marketing Consultant
+
+**NEW FEATURE: Content Plans**
+- 🎨 AI-powered content strategy and planning
+- 📅 Generate 7-180 posts automatically
+- 🤖 AI creates captions based on brand context
+- 📊 Smart content mix distribution
+- ⏰ Automatic scheduling across duration
+- 🎯 Marketing packages (7 days to 6 months)
+
+**New Endpoints:**
+- `POST /brands/:id/content-plan` - Create AI content plan
+- `GET /brands/:id/content-plans` - List all plans
+- `GET /content-plans/:plan_id` - Get plan details
+- `GET /content-plans/:plan_id/posts` - Get generated posts
+- `DELETE /content-plans/:plan_id` - Delete plan
+
+---
+
+### ✨ Version 2.0.0 - REST Standard Compliance
 
 1. **Resource Creation (POST)** - Returns resource directly (no wrappers)
    - `POST /brands` → Returns brand with `id` directly accessible
@@ -1807,5 +2398,6 @@ const createPost = async (postData) => {
 ---
 
 **Last Updated:** 2025-11-27  
-**Version:** 2.0.0 - REST Standard Compliant  
-**Follows:** Stripe, GitHub, Shopify patterns
+**Version:** 2.1.0 - AI Marketing Consultant  
+**Follows:** Stripe, GitHub, Shopify patterns  
+**NEW:** AI-powered content planning with bulk post generation 🎨

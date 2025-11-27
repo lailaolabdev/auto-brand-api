@@ -108,7 +108,7 @@ func main() {
 	}))
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, scheduler)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, scheduler)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -133,7 +133,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, scheduler *jobs.Scheduler) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, scheduler *jobs.Scheduler) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -168,6 +168,10 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	postHandler := handlers.NewPostHandler()
 	socialHandler := handlers.NewSocialHandler(cfg.JWTSecret) // Using JWT secret for encryption
 	paymentHandler := handlers.NewPaymentHandler(cfg.PhajayAPIKey, cfg.PhajayAPISecret, cfg.PhajayWebhookSecret)
+
+	// Content plan handler (AI-powered content strategy)
+	strategyService := services.NewContentStrategyService(aiService)
+	contentPlanHandler := handlers.NewContentPlanHandler(strategyService)
 
 	// Auth middleware
 	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
@@ -210,6 +214,10 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Get("/:id/social", socialHandler.ListConnections)
 	brands.Delete("/:id/social/:connection_id", socialHandler.DisconnectAccount)
 
+	// Content plan endpoints (AI-powered content strategy)
+	brands.Post("/:id/content-plan", contentPlanHandler.CreateContentPlan) // Create AI content plan
+	brands.Get("/:id/content-plans", contentPlanHandler.ListContentPlans)  // List all plans for brand
+
 	// Payment endpoints
 	brands.Post("/:id/checkout", paymentHandler.CreateCheckout)
 	brands.Get("/:id/subscription", paymentHandler.GetSubscriptionStatus)
@@ -223,6 +231,12 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Patch("/:id/approve", postHandler.ApprovePost)
 	posts.Post("/:id/regenerate", postHandler.RegeneratePost)
 	posts.Delete("/:id", postHandler.DeletePost)
+
+	// Content plan endpoints (access by plan_id)
+	contentPlans := v1.Group("/content-plans", authMiddleware)
+	contentPlans.Get("/:plan_id", contentPlanHandler.GetContentPlan)       // Get specific plan
+	contentPlans.Get("/:plan_id/posts", contentPlanHandler.GetPlanPosts)   // Get all posts in plan
+	contentPlans.Delete("/:plan_id", contentPlanHandler.DeleteContentPlan) // Delete plan and posts
 
 	// --- Admin/Testing Routes (Protected) ---
 	admin := v1.Group("/admin", authMiddleware)

@@ -24,6 +24,7 @@ type BrandProfile struct {
 	User              User               `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"user,omitempty"`
 	Assets            []BrandAsset       `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"assets,omitempty"`
 	SocialConnections []SocialConnection `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"social_connections,omitempty"`
+	ContentPlans      []ContentPlan      `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"content_plans,omitempty"`
 	Posts             []Post             `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"posts,omitempty"`
 	PaymentTxs        []PaymentTx        `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"payment_txs,omitempty"`
 }
@@ -35,4 +36,3 @@ func (b *BrandProfile) BeforeCreate(tx *gorm.DB) error {
 	}
 	return nil
 }
-

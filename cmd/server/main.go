@@ -92,11 +92,55 @@ func main() {
 	// Initialize content strategy service for async content plan generation
 	strategyService := services.NewContentStrategyService(aiService)
 
-	// Initialize and start content plan background worker
-	contentPlanWorker := jobs.NewContentPlanWorker(strategyService, aiService)
-	contentPlanWorker.Start()
-	defer contentPlanWorker.Stop()
-	log.Println("✅ Content plan background worker started")
+	// ⚠️ PRODUCTION NOTE: Background Worker Disabled
+	// The content plan worker is commented out for production deployments.
+	// Running workers in the same process as the API server is not recommended for production.
+	//
+	// PRODUCTION-READY ALTERNATIVES:
+	//
+	// 1. **AWS Lambda + EventBridge (Recommended for AWS)**
+	//    - Trigger Lambda every 1-5 minutes to check for queued plans
+	//    - Scales automatically, no server management
+	//    - Pay only for execution time
+	//
+	// 2. **Separate Worker Service**
+	//    - Deploy worker as a separate service/container
+	//    - Run: `./worker` (separate binary)
+	//    - Scale workers independently from API
+	//    - Better resource allocation
+	//
+	// 3. **Kubernetes CronJob**
+	//    - Schedule worker as CronJob in K8s cluster
+	//    - Runs every 1-5 minutes
+	//    - Built-in retry and monitoring
+	//
+	// 4. **Cloud Run Jobs (GCP) / ECS Tasks (AWS)**
+	//    - Serverless container execution
+	//    - Triggered by scheduler
+	//    - Auto-scaling based on load
+	//
+	// WHY COMMENTED OUT:
+	// - Multiple API instances would run duplicate workers (even with DB locking)
+	// - Workers consume resources from API server
+	// - Can't scale workers independently
+	// - API server restarts would interrupt job processing
+	//
+	// THE CODE IS SAFE WITH MULTIPLE INSTANCES:
+	// - Uses `FOR UPDATE SKIP LOCKED` for database row locking
+	// - Only one worker can pick up each job
+	// - But better to run workers separately in production
+	//
+	// TO ENABLE FOR DEVELOPMENT/TESTING:
+	// Uncomment the lines below to run worker alongside API server
+
+	// contentPlanWorker := jobs.NewContentPlanWorker(strategyService, aiService)
+	// contentPlanWorker.Start()
+	// defer contentPlanWorker.Stop()
+	// log.Println("✅ Content plan background worker started")
+
+	log.Println("⚠️ Content plan background worker is DISABLED")
+	log.Println("📝 Plans will remain in 'queued' status until worker is run separately")
+	log.Println("💡 For production, use AWS Lambda, separate worker service, or K8s CronJob")
 
 	// Initialize Fiber app
 	app := fiber.New(fiber.Config{

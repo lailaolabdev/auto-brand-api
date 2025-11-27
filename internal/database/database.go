@@ -93,7 +93,35 @@ func Migrate() error {
 		log.Printf("⚠️ Warning: Could not create unique index (may already exist): %v", err)
 	}
 
-	log.Println("✅ Database migrations completed")
+	// Add indexes for async content plan job processing
+	log.Println("🔄 Creating indexes for content plan async jobs...")
+
+	// Index for finding queued jobs (most important for worker performance)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_content_plans_queued 
+		ON content_plans(status, created_at) 
+		WHERE status = 'queued'
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create queued index: %v", err)
+	}
+
+	// Index for status queries (dashboard, monitoring)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_content_plans_status 
+		ON content_plans(status)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create status index: %v", err)
+	}
+
+	// Index for brand + status queries (list plans for brand)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_content_plans_brand_status 
+		ON content_plans(brand_id, status, created_at DESC)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create brand_status index: %v", err)
+	}
+
+	log.Println("✅ Database migrations and indexes completed")
 
 	return nil
 }

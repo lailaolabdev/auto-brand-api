@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -104,21 +103,32 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 	themesJSON, _ := json.Marshal(req.ContentThemes)
 	timesJSON, _ := json.Marshal(req.PostingTimes)
 
-	// Create content plan
-	startDate := time.Now()
+	// Create content plan with status="queued" (async pattern)
+	startDate := time.Now().UTC()
+	message := "Content plan queued for generation. Poll status endpoint for updates."
+
 	plan := models.ContentPlan{
-		BrandID:        brandUUID,
-		UserID:         userID,
-		Goals:          goalsJSON,
-		ContentThemes:  themesJSON,
-		TargetAudience: req.TargetAudience,
-		PostingTimes:   timesJSON,
-		Duration:       req.Duration,
-		PostsCount:     req.PostsCount,
-		StartDate:      startDate,
-		Status:         "generating",
+		BrandID:            brandUUID,
+		UserID:             userID,
+		Goals:              goalsJSON,
+		ContentThemes:      themesJSON,
+		TargetAudience:     req.TargetAudience,
+		PostingTimes:       timesJSON,
+		Duration:           req.Duration,
+		PostsCount:         req.PostsCount,
+		StartDate:          startDate,
+		Status:             "queued", // ✅ Queued, not generating! Worker will process it
+		PostsGenerated:     0,
+		ProgressPercentage: 0,
+		RetryCount:         0,
+		MaxRetries:         3,
+		Message:            &message,
 	}
 	plan.EndDate = plan.CalculateEndDate()
+
+	// Calculate estimated duration
+	estimatedDuration := plan.EstimateDuration()
+	plan.EstimatedSecondsRemaining = &estimatedDuration
 
 	// Save plan to database
 	if err := db.Create(&plan).Error; err != nil {
@@ -128,61 +138,31 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 		})
 	}
 
-	log.Printf("✅ [CONTENT_PLAN] CreateContentPlan - Plan created: %s", plan.ID)
+	log.Printf("✅ [CONTENT_PLAN] CreateContentPlan - Plan %s queued (status: queued)", plan.ID)
+	log.Printf("📊 [CONTENT_PLAN] CreateContentPlan - Estimated duration: %d seconds for %d posts", estimatedDuration, req.PostsCount)
+	log.Printf("🔄 [CONTENT_PLAN] Background worker will process this plan")
 
-	// Generate posts with AI (synchronous for MVP)
-	ctx := context.Background()
-	posts, err := h.strategyService.GenerateContentPlan(ctx, &plan, &brand)
-	if err != nil {
-		log.Printf("🔴 [CONTENT_PLAN] CreateContentPlan - Failed to generate posts: %v", err)
-
-		// Update plan status to failed
-		db.Model(&plan).Updates(map[string]interface{}{
-			"status":        "failed",
-			"error_message": err.Error(),
-		})
-
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": fmt.Sprintf("Failed to generate content: %v", err),
-		})
-	}
-
-	// Save generated posts
-	for i := range posts {
-		if err := db.Create(&posts[i]).Error; err != nil {
-			log.Printf("⚠️ [CONTENT_PLAN] CreateContentPlan - Failed to save post %d: %v", i+1, err)
-			continue
-		}
-	}
-
-	// Update plan status to completed
-	db.Model(&plan).Updates(map[string]interface{}{
-		"status": "completed",
+	// ✅ Return 202 Accepted immediately (don't wait for generation!)
+	// Background worker will pick this up and process it
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+		"id":                         plan.ID,
+		"brand_id":                   plan.BrandID,
+		"user_id":                    plan.UserID,
+		"status":                     plan.Status,
+		"posts_count":                plan.PostsCount,
+		"posts_generated":            plan.PostsGenerated,
+		"progress_percentage":        plan.ProgressPercentage,
+		"estimated_duration_seconds": estimatedDuration,
+		"start_date":                 plan.StartDate,
+		"end_date":                   plan.EndDate,
+		"goals":                      req.Goals,
+		"content_themes":             req.ContentThemes,
+		"target_audience":            req.TargetAudience,
+		"posting_times":              req.PostingTimes,
+		"duration":                   plan.Duration,
+		"created_at":                 plan.CreatedAt,
+		"message":                    *plan.Message,
 	})
-
-	log.Printf("✅ [CONTENT_PLAN] CreateContentPlan - Successfully generated %d posts", len(posts))
-
-	// Reload plan with updated data
-	db.First(&plan, plan.ID)
-
-	// Parse content mix for response
-	var contentMix map[string]int
-	if plan.ContentMix != nil {
-		json.Unmarshal(plan.ContentMix, &contentMix)
-	}
-
-	// Return plan directly (REST standard)
-	response := struct {
-		models.ContentPlan
-		PostsGenerated int            `json:"posts_generated"`
-		ContentMixMap  map[string]int `json:"content_mix_map,omitempty"`
-	}{
-		ContentPlan:    plan,
-		PostsGenerated: len(posts),
-		ContentMixMap:  contentMix,
-	}
-
-	return c.Status(fiber.StatusCreated).JSON(response)
 }
 
 // GetContentPlan returns a specific content plan

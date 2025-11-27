@@ -89,6 +89,15 @@ func main() {
 	scheduler.Start()
 	defer scheduler.Stop()
 
+	// Initialize content strategy service for async content plan generation
+	strategyService := services.NewContentStrategyService(aiService)
+
+	// Initialize and start content plan background worker
+	contentPlanWorker := jobs.NewContentPlanWorker(strategyService, aiService)
+	contentPlanWorker.Start()
+	defer contentPlanWorker.Stop()
+	log.Println("✅ Content plan background worker started")
+
 	// Initialize Fiber app
 	app := fiber.New(fiber.Config{
 		AppName:      "Digital Artisan API",
@@ -108,7 +117,7 @@ func main() {
 	}))
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, scheduler)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -133,7 +142,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, scheduler *jobs.Scheduler) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -170,8 +179,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	socialHandler := handlers.NewSocialHandler(cfg.JWTSecret) // Using JWT secret for encryption
 	paymentHandler := handlers.NewPaymentHandler(cfg.PhajayAPIKey, cfg.PhajayAPISecret, cfg.PhajayWebhookSecret)
 
-	// Content plan handler (AI-powered content strategy)
-	strategyService := services.NewContentStrategyService(aiService)
+	// Content plan handler (AI-powered content strategy) - uses strategyService from main()
 	contentPlanHandler := handlers.NewContentPlanHandler(strategyService)
 
 	// Auth middleware

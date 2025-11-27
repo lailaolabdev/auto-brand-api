@@ -1788,6 +1788,8 @@ if (result.failed.length > 0) {
 
 Content Plans allow you to generate complete content strategies with AI. Think of it as hiring a professional social media manager - you provide your goals and target audience, AI creates a complete posting schedule with captions and images.
 
+⚡ **NEW: Asynchronous Generation** - No more timeouts! Plans are processed in the background with real-time progress tracking.
+
 **Use Cases:**
 - Launch new product campaigns
 - Maintain consistent brand presence
@@ -1795,16 +1797,23 @@ Content Plans allow you to generate complete content strategies with AI. Think o
 - Test different marketing strategies
 
 **Packages:**
-- **7 Days** - Quick campaigns (7-14 posts)
-- **1 Month** - Monthly strategy (30 posts)
-- **3 Months** - Quarterly plan (90 posts)
-- **6 Months** - Long-term strategy (180 posts)
+- **7 Days** - Quick campaigns (7-14 posts) → ~30-45 seconds
+- **1 Month** - Monthly strategy (30 posts) → ~1.5-2 minutes
+- **3 Months** - Quarterly plan (90 posts) → ~4-5 minutes
+- **6 Months** - Long-term strategy (180 posts) → ~8-10 minutes
+
+**How It Works:**
+1. **POST** to create plan → Returns `202 Accepted` instantly (< 1 second)
+2. **Poll** for progress → Get real-time updates every 2 seconds
+3. **Complete** → Review and approve 30+ AI-generated posts
+
+✅ **No frontend timeout issues!** The API returns immediately and processing happens in the background.
 
 ---
 
-### Create Content Plan
+### Create Content Plan ⚡ **ASYNC API**
 
-Generate an AI-powered content strategy with bulk posts.
+Generate an AI-powered content strategy with bulk posts. **This is an asynchronous operation** - the endpoint returns immediately with status `queued`, and posts are generated in the background.
 
 **Endpoint:** `POST /brands/:id/content-plan`
 
@@ -1840,34 +1849,24 @@ Content-Type: application/json
   - Options: `"7_days"`, `"1_month"`, `"3_months"`, `"6_months"`
 - `posts_count` (number) - Number of posts to generate (1-200)
 
-**Response:** `201 Created` ✨ **RETURNS RESOURCE DIRECTLY**
+**Response:** `202 Accepted` ⚡ **IMMEDIATE RESPONSE (< 1 second)**
 ```json
 {
   "id": "plan-uuid",
   "brand_id": "550e8400-e29b-41d4-a716-446655440000",
-  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
-  "goals": ["increase_awareness", "drive_sales"],
-  "content_themes": ["product_highlights", "brand_story", "tips"],
-  "target_audience": "Young professionals, 25-35, coffee enthusiasts",
-  "posting_times": ["08:00", "14:00"],
-  "duration": "1_month",
+  "status": "queued",
   "posts_count": 30,
-  "posts_generated": 30,
+  "estimated_duration_seconds": 90,
   "start_date": "2025-11-28T00:00:00Z",
   "end_date": "2025-12-27T23:59:59Z",
-  "status": "completed",
-  "content_mix_map": {
-    "product_highlights": 12,
-    "brand_story": 10,
-    "tips": 8
-  },
   "created_at": "2025-11-27T14:40:00Z",
-  "updated_at": "2025-11-27T14:42:00Z"
+  "message": "Content plan queued for generation. Poll status endpoint for updates."
 }
 ```
 
 **Frontend access:**
 ```javascript
+// Step 1: Create plan (returns immediately!)
 const response = await fetch('/api/v1/brands/current/content-plan', {
   method: 'POST',
   headers: {
@@ -1886,22 +1885,98 @@ const response = await fetch('/api/v1/brands/current/content-plan', {
 
 const plan = await response.json();
 console.log(plan.id); // ✅ Plan ID
-console.log(plan.posts_generated); // ✅ 30 posts created
-console.log(plan.content_mix_map); // ✅ See content distribution
+console.log(plan.status); // ✅ "queued"
+console.log(plan.estimated_duration_seconds); // ✅ 90 seconds
+
+// Step 2: Poll for progress every 2 seconds
+const pollProgress = async (planId) => {
+  const response = await fetch(`/api/v1/content-plans/${planId}`, {
+    headers: { 'Authorization': `Bearer ${token}` }
+  });
+  const plan = await response.json();
+  
+  console.log(`Status: ${plan.status}`);
+  console.log(`Progress: ${plan.posts_generated}/${plan.posts_count} (${plan.progress_percentage}%)`);
+  
+  if (plan.status === 'generating') {
+    console.log(`ETA: ${plan.estimated_seconds_remaining} seconds`);
+    console.log(`Current theme: ${plan.current_theme}`);
+  }
+  
+  if (plan.status === 'completed') {
+    console.log('✅ Generation complete!');
+    return plan;
+  }
+  
+  if (plan.status === 'failed') {
+    console.error('❌ Generation failed:', plan.error_message);
+    return null;
+  }
+  
+  // Continue polling
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  return pollProgress(planId);
+};
+
+await pollProgress(plan.id);
 ```
 
-**What Happens:**
-1. AI analyzes your brand (name, industry, tone)
-2. Creates content strategy based on goals and themes
-3. Distributes themes across duration (e.g., 12 product posts, 10 stories, 8 tips)
-4. Generates 30 unique captions using AI
-5. Schedules posts at optimal times
-6. Returns completed plan with all posts created
+**Asynchronous Flow:**
 
-**Processing Time:**
-- Small plans (7-14 posts): ~5-10 seconds
-- Medium plans (30 posts): ~15-30 seconds
-- Large plans (90+ posts): ~45-90 seconds
+1. **POST Request** → Returns `202 Accepted` immediately (< 1 second)
+   - Plan created with status: `"queued"`
+   - Returns plan ID and estimated duration
+   - No timeout issues!
+
+2. **Background Processing** → Worker picks up job
+   - Status changes to `"generating"`
+   - Posts generated one by one
+   - Progress updated after each post
+
+3. **Poll for Updates** → Frontend checks progress
+   - Poll `GET /content-plans/:plan_id` every 2 seconds
+   - See real-time progress: `13/30 (43%)`
+   - Get ETA: `estimated_seconds_remaining`
+   - Know current theme being generated
+
+4. **Completion** → Status becomes `"completed"`
+   - All posts generated successfully
+   - Ready to review and approve
+   - Total generation time recorded
+
+**Status Values:**
+- `queued` - Waiting for worker to pick up (initial state)
+- `generating` - AI is currently generating posts
+- `completed` - All posts generated successfully ✅
+- `failed` - Generation failed (check `error_message`)
+- `cancelled` - Plan was cancelled by user
+- `paused` - Plan was paused (see pause endpoint)
+
+**Progress Tracking Fields:**
+
+When polling `GET /content-plans/:plan_id`, you'll receive:
+
+```json
+{
+  "id": "plan-uuid",
+  "status": "generating",
+  "posts_count": 30,
+  "posts_generated": 13,
+  "progress_percentage": 43,
+  "current_theme": "product_highlights",
+  "estimated_seconds_remaining": 68,
+  "started_at": "2025-11-27T14:40:05Z",
+  "generation_duration_seconds": null
+}
+```
+
+**Estimated Generation Time:**
+- **7-14 posts:** ~30-45 seconds
+- **30 posts:** ~1.5-2 minutes
+- **90 posts:** ~4-5 minutes
+- **180 posts:** ~8-10 minutes
+
+⚡ **Frontend never experiences timeout!** The API returns instantly and you poll for progress.
 
 **Generated Posts:**
 - All start with status: "draft"
@@ -1909,11 +1984,26 @@ console.log(plan.content_mix_map); // ✅ See content distribution
 - Can be approved individually or in bulk
 - Can be deleted if not needed
 
+**Error Handling:**
+
+If generation fails, plan will have:
+```json
+{
+  "status": "failed",
+  "error_message": "AI service rate limit exceeded",
+  "error_code": "AI_RATE_LIMIT",
+  "failed_at": "2025-11-27T14:42:00Z",
+  "retry_count": 1,
+  "max_retries": 3
+}
+```
+
+**Auto Retry:** Failed plans are automatically retried up to 3 times for transient errors.
+
 **Errors:**
 - `400` - Invalid request, duration, or posts count
 - `401` - Unauthorized
 - `404` - Brand not found
-- `500` - Failed to generate content (AI error)
 
 ---
 
@@ -1984,7 +2074,7 @@ data.forEach(plan => {
 
 ### Get Content Plan
 
-Get details of a specific content plan.
+Get details of a specific content plan, including real-time progress.
 
 **Endpoint:** `GET /content-plans/:plan_id`
 
@@ -1997,6 +2087,55 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
 ```
 
 **Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+
+**Example 1: Queued Plan**
+```json
+{
+  "id": "plan-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "goals": ["increase_awareness", "drive_sales"],
+  "content_themes": ["product_highlights", "brand_story", "tips"],
+  "target_audience": "Young professionals, 25-35",
+  "posting_times": ["08:00", "14:00"],
+  "duration": "1_month",
+  "posts_count": 30,
+  "posts_generated": 0,
+  "progress_percentage": 0,
+  "start_date": "2025-11-28T00:00:00Z",
+  "end_date": "2025-12-27T23:59:59Z",
+  "status": "queued",
+  "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T14:40:00Z"
+}
+```
+
+**Example 2: Generating Plan (In Progress)**
+```json
+{
+  "id": "plan-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7",
+  "goals": ["increase_awareness", "drive_sales"],
+  "content_themes": ["product_highlights", "brand_story", "tips"],
+  "target_audience": "Young professionals, 25-35",
+  "posting_times": ["08:00", "14:00"],
+  "duration": "1_month",
+  "posts_count": 30,
+  "posts_generated": 13,
+  "progress_percentage": 43,
+  "current_theme": "product_highlights",
+  "estimated_seconds_remaining": 68,
+  "start_date": "2025-11-28T00:00:00Z",
+  "end_date": "2025-12-27T23:59:59Z",
+  "status": "generating",
+  "started_at": "2025-11-27T14:40:05Z",
+  "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T14:41:30Z"
+}
+```
+
+**Example 3: Completed Plan**
 ```json
 {
   "id": "plan-uuid",
@@ -2009,15 +2148,20 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
   "duration": "1_month",
   "posts_count": 30,
   "posts_generated": 30,
+  "progress_percentage": 100,
   "start_date": "2025-11-28T00:00:00Z",
   "end_date": "2025-12-27T23:59:59Z",
   "status": "completed",
+  "started_at": "2025-11-27T14:40:05Z",
+  "completed_at": "2025-11-27T14:42:15Z",
+  "generation_duration_seconds": 130,
   "content_mix_map": {
     "product_highlights": 12,
     "brand_story": 10,
     "tips": 8
   },
   "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T14:42:15Z",
   "brand": {
     "id": "550e8400-e29b-41d4-a716-446655440000",
     "name": "My Coffee Shop"
@@ -2025,20 +2169,101 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
 }
 ```
 
+**Example 4: Failed Plan**
+```json
+{
+  "id": "plan-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "failed",
+  "posts_count": 30,
+  "posts_generated": 8,
+  "progress_percentage": 26,
+  "error_message": "AI service rate limit exceeded. Please try again in 1 hour.",
+  "error_code": "AI_RATE_LIMIT",
+  "retry_count": 3,
+  "max_retries": 3,
+  "failed_at": "2025-11-27T14:41:30Z",
+  "created_at": "2025-11-27T14:40:00Z"
+}
+```
+
 **Frontend access:**
 ```javascript
 const response = await fetch(`/api/v1/content-plans/${planId}`);
 const plan = await response.json();
-console.log(plan.posts_generated); // See how many posts created
-console.log(plan.content_mix_map); // See content distribution
-console.log(plan.status); // Check if completed/generating/failed
+
+// Check status
+if (plan.status === 'queued') {
+  console.log('⏳ Waiting for worker to pick up...');
+}
+
+if (plan.status === 'generating') {
+  console.log(`⚙️ Generating: ${plan.posts_generated}/${plan.posts_count}`);
+  console.log(`📊 Progress: ${plan.progress_percentage}%`);
+  console.log(`⏱️ ETA: ${plan.estimated_seconds_remaining} seconds`);
+  console.log(`🎨 Current theme: ${plan.current_theme}`);
+}
+
+if (plan.status === 'completed') {
+  console.log('✅ Generation complete!');
+  console.log(`📝 ${plan.posts_generated} posts created`);
+  console.log(`⏱️ Total time: ${plan.generation_duration_seconds} seconds`);
+  console.log('📊 Content mix:', plan.content_mix_map);
+}
+
+if (plan.status === 'failed') {
+  console.error('❌ Generation failed:', plan.error_message);
+  console.error('🔧 Error code:', plan.error_code);
+  console.log(`📝 Generated ${plan.posts_generated} posts before failure`);
+}
 ```
 
+**Progress Fields:**
+- `status` - Current status (queued, generating, completed, failed, cancelled, paused)
+- `posts_generated` - Number of posts created so far (0-30)
+- `progress_percentage` - Progress (0-100%)
+- `current_theme` - Theme currently being generated (only during `generating`)
+- `estimated_seconds_remaining` - ETA for completion (only during `generating`)
+- `started_at` - When generation started
+- `completed_at` - When generation completed successfully
+- `failed_at` - When generation failed
+- `generation_duration_seconds` - Total time taken (only when completed)
+
+**Error Fields:**
+- `error_message` - User-friendly error description
+- `error_code` - Machine-readable error code (AI_SERVICE_ERROR, DB_ERROR, etc.)
+- `retry_count` - How many times plan was retried (0-3)
+- `max_retries` - Maximum retry attempts (default: 3)
+
 **Status Values:**
-- `pending` - Plan created, generation not started
-- `generating` - AI is currently generating posts
-- `completed` - All posts generated successfully
+- `queued` - Waiting for background worker to pick up
+- `generating` - AI is currently generating posts (poll for progress!)
+- `completed` - All posts generated successfully ✅
 - `failed` - Generation failed (check `error_message`)
+- `cancelled` - Plan was cancelled by user
+- `paused` - Plan was paused (see pause endpoint)
+
+**Polling Strategy:**
+
+```javascript
+// Poll every 2 seconds while generating
+const pollUntilComplete = async (planId) => {
+  while (true) {
+    const response = await fetch(`/api/v1/content-plans/${planId}`);
+    const plan = await response.json();
+    
+    if (plan.status === 'completed' || plan.status === 'failed') {
+      return plan; // Done!
+    }
+    
+    // Update UI with progress
+    updateProgressBar(plan.progress_percentage);
+    
+    // Wait 2 seconds before next poll
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+};
+```
 
 **Errors:**
 - `400` - Invalid plan ID
@@ -3098,7 +3323,7 @@ curl -X DELETE http://localhost:8080/api/v1/products/PRODUCT_ID \
 # Response: 204 No Content (empty body)
 # ✅ Check status code only!
 
-# 12. 🎨 Create AI-powered content plan (AI uses your products!)
+# 12. ⚡ Create AI-powered content plan (ASYNC - no timeout!)
 curl -X POST http://localhost:8080/api/v1/brands/current/content-plan \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -3111,24 +3336,43 @@ curl -X POST http://localhost:8080/api/v1/brands/current/content-plan \
     "posts_count": 30
   }'
 
-# Response: Plan with 30 AI-generated posts!
-# { "id": "plan-uuid", "posts_generated": 30, "status": "completed" }
-# AI automatically includes your products in captions!
+# Response: 202 Accepted (instant response!)
+# { "id": "plan-uuid", "status": "queued", "estimated_duration_seconds": 90 }
+# ✅ No timeout! Plan queued for background processing
 
-# 13. Get all generated posts
+# 13. Poll for progress (every 2 seconds)
+curl http://localhost:8080/api/v1/content-plans/PLAN_ID \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response while generating:
+# { 
+#   "status": "generating", 
+#   "posts_generated": 13, 
+#   "progress_percentage": 43,
+#   "estimated_seconds_remaining": 68
+# }
+
+# Response when complete:
+# { 
+#   "status": "completed", 
+#   "posts_generated": 30,
+#   "generation_duration_seconds": 95
+# }
+
+# 14. Get all generated posts
 curl http://localhost:8080/api/v1/content-plans/PLAN_ID/posts \
   -H "Authorization: Bearer $TOKEN"
 
 # Response: { "data": [...30 posts], "count": 30 }
 # All posts have AI-generated captions with product details!
 
-# 14. ⭐ NEW! Filter posts by content plan
+# 15. ⭐ Filter posts by content plan
 curl "http://localhost:8080/api/v1/posts?content_plan_id=PLAN_ID" \
   -H "Authorization: Bearer $TOKEN"
 
 # Response: Only posts from that specific plan
 
-# 15. ⭐ NEW! Bulk approve multiple posts
+# 16. ⭐ Bulk approve multiple posts
 curl -X POST http://localhost:8080/api/v1/posts/bulk-approve \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -3136,13 +3380,13 @@ curl -X POST http://localhost:8080/api/v1/posts/bulk-approve \
 
 # Response: { "success": [...], "failed": [...], "total": 3, "approved": 2 }
 
-# 16. ⭐ NEW! Pause a content plan
+# 17. ⭐ Pause a content plan
 curl -X PATCH http://localhost:8080/api/v1/content-plans/PLAN_ID/pause \
   -H "Authorization: Bearer $TOKEN"
 
 # Response: { "message": "Plan paused", "posts_affected": 25 }
 
-# 17. ⭐ NEW! Duplicate a successful plan
+# 18. ⭐ Duplicate a successful plan
 curl -X POST http://localhost:8080/api/v1/content-plans/PLAN_ID/duplicate \
   -H "Authorization: Bearer $TOKEN"
 
@@ -3217,6 +3461,69 @@ const createPost = async (postData) => {
 ---
 
 ## 📝 Changelog
+
+### ⚡ Version 2.4.0 - Asynchronous Content Generation
+
+**🚀 MAJOR UPDATE: No More Timeouts!**
+
+**Async Content Plan Generation:**
+- ⚡ Instant API response (< 1 second) - Returns `202 Accepted`
+- 🔄 Background worker processes jobs asynchronously
+- 📊 Real-time progress tracking (13/30 posts, 43%)
+- ⏱️ Dynamic ETA calculation
+- 🎯 No frontend timeout issues!
+- ♻️ Automatic retry on transient failures (up to 3 times)
+- 🔒 Database row locking prevents race conditions
+
+**New Response Pattern:**
+```javascript
+// Step 1: Create plan (instant!)
+POST /brands/:id/content-plan → 202 Accepted
+{ "status": "queued", "id": "...", "estimated_duration_seconds": 90 }
+
+// Step 2: Poll for progress
+GET /content-plans/:id → 200 OK
+{ "status": "generating", "progress_percentage": 43, "posts_generated": 13 }
+
+// Step 3: Complete
+GET /content-plans/:id → 200 OK
+{ "status": "completed", "posts_generated": 30 }
+```
+
+**New Status Values:**
+- `queued` - Waiting for worker (initial state)
+- `generating` - AI generating posts (poll for progress!)
+- `completed` - All done! ✅
+- `failed` - Error occurred (check `error_message`)
+- `cancelled` - User cancelled
+- `paused` - Plan paused
+
+**New Progress Fields:**
+- `posts_generated` - Posts created so far (0-30)
+- `progress_percentage` - Progress (0-100%)
+- `current_theme` - Theme being generated
+- `estimated_seconds_remaining` - ETA
+- `started_at` - Generation start time
+- `completed_at` - Generation complete time
+- `generation_duration_seconds` - Total time taken
+- `error_message` - Error description (if failed)
+- `error_code` - Machine-readable error code
+- `retry_count` - Retry attempts (0-3)
+
+**Technical Implementation:**
+- Background worker using goroutines
+- Polls database every 5 seconds for queued jobs
+- `FOR UPDATE SKIP LOCKED` prevents duplicate processing
+- Progress updated after each post generation
+- Parallel-safe for multiple server instances
+
+**Migration Impact:**
+- ⚠️ Breaking change: `POST /brands/:id/content-plan` now returns `202` instead of `201`
+- Frontend must implement polling pattern
+- Old synchronous behavior removed
+- Database schema updated with new fields
+
+---
 
 ### ✨ Version 2.3.0 - Advanced Plan & Post Management
 
@@ -3330,7 +3637,7 @@ const createPost = async (postData) => {
 
 ---
 
-**Last Updated:** 2025-11-27  
-**Version:** 2.3.0 - Advanced Plan & Post Management  
+**Last Updated:** 2025-11-28  
+**Version:** 2.4.0 - Asynchronous Content Generation  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Bulk operations, plan pause/resume/duplicate, product catalog 🎯📋🛍️
+**NEW:** Async content generation (no timeouts!), real-time progress, background workers ⚡📊🔄

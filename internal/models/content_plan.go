@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,11 +22,25 @@ type ContentPlan struct {
 	PostsCount     int            `json:"posts_count"`
 	StartDate      time.Time      `json:"start_date"`
 	EndDate        time.Time      `json:"end_date"`
-	Status         string         `gorm:"default:'pending'" json:"status"`         // pending, generating, completed, failed
 	ContentMix     datatypes.JSON `gorm:"type:jsonb" json:"content_mix,omitempty"` // {"product_highlights": 12, "tips": 8}
-	ErrorMessage   string         `json:"error_message,omitempty"`
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
+
+	// Async Job Fields
+	Status                    string     `gorm:"default:'queued';index" json:"status"`  // queued, generating, completed, failed, cancelled
+	PostsGenerated            int        `gorm:"default:0" json:"posts_generated"`      // How many posts created so far
+	ProgressPercentage        int        `gorm:"default:0" json:"progress_percentage"`  // 0-100%
+	CurrentTheme              *string    `json:"current_theme,omitempty"`               // Which theme currently generating
+	EstimatedSecondsRemaining *int       `json:"estimated_seconds_remaining,omitempty"` // ETA for completion
+	StartedAt                 *time.Time `json:"started_at,omitempty"`                  // When generation started
+	CompletedAt               *time.Time `json:"completed_at,omitempty"`                // When generation completed
+	FailedAt                  *time.Time `json:"failed_at,omitempty"`                   // When generation failed
+	GenerationDurationSeconds *int       `json:"generation_duration_seconds,omitempty"` // Total time taken
+	ErrorMessage              *string    `json:"error_message,omitempty"`               // Error details if failed
+	ErrorCode                 *string    `json:"error_code,omitempty"`                  // Error category (AI_SERVICE_ERROR, etc.)
+	RetryCount                int        `gorm:"default:0" json:"retry_count"`          // How many times retried
+	MaxRetries                int        `gorm:"default:3" json:"max_retries"`          // Maximum retry attempts
+	Message                   *string    `json:"message,omitempty"`                     // User-friendly status message
 
 	// Relationships
 	Brand BrandProfile `gorm:"foreignKey:BrandID" json:"brand,omitempty"`
@@ -61,4 +76,35 @@ func (cp *ContentPlan) DurationToDays() int {
 func (cp *ContentPlan) CalculateEndDate() time.Time {
 	days := cp.DurationToDays()
 	return cp.StartDate.AddDate(0, 0, days-1) // -1 because start date is day 1
+}
+
+// GetStatusMessage returns a user-friendly message based on status
+func (cp *ContentPlan) GetStatusMessage() string {
+	switch cp.Status {
+	case "queued":
+		return "Your plan is queued for generation"
+	case "generating":
+		if cp.PostsGenerated > 0 {
+			return fmt.Sprintf("Generating post %d of %d...", cp.PostsGenerated, cp.PostsCount)
+		}
+		return "Starting content generation..."
+	case "completed":
+		return "Content plan completed successfully"
+	case "failed":
+		if cp.ErrorMessage != nil {
+			return *cp.ErrorMessage
+		}
+		return "Content generation failed. Please try again."
+	case "cancelled":
+		return "Content plan generation was cancelled"
+	default:
+		return "Processing..."
+	}
+}
+
+// EstimateDuration estimates generation time based on posts count
+func (cp *ContentPlan) EstimateDuration() int {
+	// Estimate ~4 seconds per post (can be adjusted based on actual metrics)
+	avgSecondsPerPost := 4
+	return cp.PostsCount * avgSecondsPerPost
 }

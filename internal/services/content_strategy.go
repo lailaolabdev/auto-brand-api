@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/models"
 	"github.com/google/uuid"
 )
@@ -201,24 +202,40 @@ func (s *ContentStrategyService) smoothSequence(sequence []string) {
 
 // generatePost creates a single AI-generated post
 func (s *ContentStrategyService) generatePost(ctx context.Context, brand *models.BrandProfile, plan *models.ContentPlan, theme string, scheduledTime time.Time) (*models.Post, error) {
-	// Build AI prompt
-	prompt := s.buildPrompt(brand, plan, theme)
-
-	// Generate caption with AI
-	caption, err := s.aiService.GenerateText(ctx, prompt)
+	// Fetch products for this brand (for AI context)
+	products, err := s.fetchBrandProducts(ctx, brand.ID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to generate caption: %w", err)
+		log.Printf("⚠️ [STRATEGY] Failed to fetch products for brand %s: %v", brand.ID, err)
+		products = []models.Product{} // Continue without products
 	}
 
-	// For MVP, we'll use existing brand assets or placeholder image
-	// In production, you could generate images with AI
+	// Parse goals from plan
+	var goals []string
+	json.Unmarshal(plan.Goals, &goals)
+
+	// Build AI request with full context (brand, products, theme, goals)
+	aiReq := &ContentGenerationRequest{
+		Brand:    brand,
+		Assets:   []models.BrandAsset{}, // TODO: fetch brand assets if needed
+		Products: products,
+		Theme:    theme,
+		Goals:    goals,
+	}
+
+	// Generate content with AI
+	generatedContent, err := s.aiService.GenerateContent(ctx, aiReq)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate content: %w", err)
+	}
+
+	// Use brand logo or product image as post image
 	imageURL := brand.LogoURL
+	if imageURL == "" && len(products) > 0 && products[0].ImageURL != nil {
+		imageURL = *products[0].ImageURL
+	}
 	if imageURL == "" {
 		imageURL = "https://via.placeholder.com/1080x1080/4A90E2/FFFFFF?text=Generated+Post"
 	}
-
-	// Determine platform target (default to first connected platform or facebook)
-	platformTarget := "facebook"
 
 	post := &models.Post{
 		ID:             uuid.New(),
@@ -229,11 +246,25 @@ func (s *ContentStrategyService) generatePost(ctx context.Context, brand *models
 		ScheduledTime:  scheduledTime,
 		Status:         "draft", // All generated posts start as draft
 		ImageURL:       imageURL,
-		Caption:        caption,
-		PlatformTarget: platformTarget,
+		Caption:        generatedContent.Caption,
+		PlatformTarget: generatedContent.Platform,
 	}
 
 	return post, nil
+}
+
+// fetchBrandProducts fetches all active products for a brand
+func (s *ContentStrategyService) fetchBrandProducts(ctx context.Context, brandID uuid.UUID) ([]models.Product, error) {
+	// Import database package
+	db := database.GetDB()
+
+	var products []models.Product
+	err := db.Where("brand_id = ? AND status = ?", brandID, "active").
+		Order("created_at DESC").
+		Limit(10). // Limit to 10 most recent products for AI context
+		Find(&products).Error
+
+	return products, err
 }
 
 // buildPrompt creates an AI prompt for content generation

@@ -41,8 +41,11 @@ func NewAIService(apiKey string) (*AIService, error) {
 
 // ContentGenerationRequest represents a content generation request
 type ContentGenerationRequest struct {
-	Brand  *models.BrandProfile
-	Assets []models.BrandAsset
+	Brand    *models.BrandProfile
+	Assets   []models.BrandAsset
+	Products []models.Product // ADDED: Product catalog for better content generation
+	Theme    string           // e.g., "product_highlights", "brand_story"
+	Goals    []string         // e.g., ["increase_awareness", "drive_sales"]
 }
 
 // GeneratedContent represents AI-generated content
@@ -59,11 +62,11 @@ func (s *AIService) GenerateContent(ctx context.Context, req *ContentGenerationR
 		return nil, fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
 	}
 
-	// Build prompt with brand context
-	prompt := s.buildPrompt(req.Brand, req.Assets)
+	// Build prompt with brand context (including products)
+	prompt := s.buildPrompt(req)
 
-	// Use Gemini Pro model
-	model := s.geminiClient.GenerativeModel("gemini-1.5-pro")
+	// Use Gemini Flash model (fast and efficient)
+	model := s.geminiClient.GenerativeModel("gemini-2.5-flash")
 
 	// Configure model parameters
 	model.SetTemperature(0.9)
@@ -183,13 +186,63 @@ func (s *AIService) GenerateImage(ctx context.Context, description string) (stri
 	return placeholderURL, nil
 }
 
-// buildPrompt constructs a detailed prompt for Gemini
-func (s *AIService) buildPrompt(brand *models.BrandProfile, assets []models.BrandAsset) string {
+// buildPrompt constructs a detailed prompt for Gemini with product integration
+func (s *AIService) buildPrompt(req *ContentGenerationRequest) string {
+	brand := req.Brand
+	assets := req.Assets
+	products := req.Products
+
 	assetCount := len(assets)
 	assetTypes := "no assets"
 	if assetCount > 0 {
 		assetTypes = fmt.Sprintf("%d assets", assetCount)
-		// Could analyze asset types here
+	}
+
+	// Build product catalog information
+	productInfo := "No products in catalog"
+	if len(products) > 0 {
+		productInfo = fmt.Sprintf("%d products in catalog:\n", len(products))
+		for i, product := range products {
+			if i >= 5 {
+				productInfo += fmt.Sprintf("  ... and %d more products\n", len(products)-5)
+				break
+			}
+			name := product.GetDisplayName()
+			price := product.GetFormattedPrice()
+			desc := ""
+			if product.Description != nil && *product.Description != "" {
+				desc = *product.Description
+				if len(desc) > 60 {
+					desc = desc[:60] + "..."
+				}
+			}
+
+			if price != "" {
+				productInfo += fmt.Sprintf("  • %s - %s", name, price)
+			} else {
+				productInfo += fmt.Sprintf("  • %s", name)
+			}
+			if desc != "" {
+				productInfo += fmt.Sprintf(" (%s)", desc)
+			}
+			productInfo += "\n"
+		}
+	}
+
+	// Build theme/goal context
+	themeContext := ""
+	if req.Theme != "" {
+		themeContext = fmt.Sprintf("\n- Content Theme: %s", req.Theme)
+	}
+	if len(req.Goals) > 0 {
+		goalsStr := ""
+		for i, goal := range req.Goals {
+			if i > 0 {
+				goalsStr += ", "
+			}
+			goalsStr += goal
+		}
+		themeContext += fmt.Sprintf("\n- Marketing Goals: %s", goalsStr)
 	}
 
 	prompt := fmt.Sprintf(`You are a professional social media content creator for small businesses.
@@ -199,26 +252,33 @@ BRAND INFORMATION:
 - Industry: %s
 - Brand Tone: %s
 - Available Assets: %s
+- %s%s
 
 TASK:
 Create engaging social media content for this brand. Generate:
 1. A captivating caption (50-150 characters) that matches the brand tone
-2. A detailed image description for AI image generation (describe visual elements, colors, mood, composition)
-3. 3-5 relevant hashtags
-4. Select the best platform (facebook, instagram, or tiktok) for this content
+2. If products exist, naturally incorporate product details (name, price) into the caption
+3. A detailed image description for AI image generation (describe visual elements, colors, mood, composition)
+4. 3-5 relevant hashtags
+5. Choose the best platform (facebook, instagram, or tiktok) based on the content type
 
 GUIDELINES:
 - Caption should be engaging, authentic, and match the %s tone
+- If this is "product_highlights" theme and products exist, focus on showcasing a specific product
+- If products have prices, consider mentioning them in promotional contexts
 - Image description should be detailed enough for image generation AI
 - Include emojis where appropriate for the platform
 - Hashtags should be relevant to %s industry
-- Consider current trends and best practices
+- Make it engaging, on-brand, and optimized for social media engagement
+- Match the specified content theme and marketing goals
 
 Generate creative, on-brand content that will engage the target audience.`,
 		brand.Name,
 		brand.Industry,
 		brand.Tone,
 		assetTypes,
+		productInfo,
+		themeContext,
 		brand.Tone,
 		brand.Industry,
 	)

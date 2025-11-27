@@ -14,12 +14,13 @@
 2. [User](#user)
 3. [Brands](#brands)
 4. [Assets](#assets)
-5. [Posts](#posts)
-6. [Content Plans (AI Marketing Consultant)](#content-plans)
-7. [Social Connections](#social-connections)
-8. [Payments](#payments)
-9. [Error Codes](#error-codes)
-10. [Rate Limiting](#rate-limiting)
+5. [Products](#products)
+6. [Posts](#posts)
+7. [Content Plans (AI Marketing Consultant)](#content-plans)
+8. [Social Connections](#social-connections)
+9. [Payments](#payments)
+10. [Error Codes](#error-codes)
+11. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -796,6 +797,465 @@ if (response.status === 204) {
 - `401` - Unauthorized
 - `404` - Brand or asset not found
 - `500` - Failed to delete asset
+
+---
+
+## Products
+
+### 🛍️ Product Catalog Management
+
+Manage your brand's product catalog. All fields are **OPTIONAL** - add as much or as little information as you want. Perfect for brands that want to:
+- Quickly add products with just images
+- Create detailed product listings with prices
+- Let AI generate product-specific content
+
+**Key Features:**
+- ✅ All fields optional (name, price, description, images)
+- ✅ Fast product creation (just upload image if you want)
+- ✅ AI automatically uses products in content generation
+- ✅ Support for multiple currencies
+- ✅ Product categories and tags
+
+---
+
+### Create Product
+
+Add a new product to your brand's catalog.
+
+**Endpoint:** `POST /brands/:id/products`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "name": "Caramel Latte",
+  "description": "Our signature caramel latte made with premium espresso and real caramel",
+  "price": 4.50,
+  "currency": "USD",
+  "image_url": "https://s3.amazonaws.com/.../caramel-latte.jpg",
+  "images": [
+    "https://s3.amazonaws.com/.../latte-1.jpg",
+    "https://s3.amazonaws.com/.../latte-2.jpg"
+  ],
+  "category": "Beverages",
+  "sku": "LAT-CAR-001",
+  "status": "active",
+  "tags": ["coffee", "latte", "caramel", "hot-drinks"],
+  "metadata": {
+    "calories": "240",
+    "size": "16oz"
+  }
+}
+```
+
+**ALL Fields are Optional:**
+- `name` (string) - Product name (OPTIONAL)
+- `description` (string) - Product details (OPTIONAL)
+- `price` (number) - Product price (OPTIONAL)
+- `currency` (string) - Currency code: USD, LAK, THB, etc. (default: USD)
+- `image_url` (string) - Main product image URL (OPTIONAL)
+- `images` (array) - Additional product images (OPTIONAL)
+- `category` (string) - Product category (OPTIONAL)
+- `sku` (string) - Stock keeping unit (OPTIONAL)
+- `status` (string) - "active", "inactive", "draft" (default: active)
+- `tags` (array) - Tags for filtering (OPTIONAL)
+- `metadata` (object) - Custom data (OPTIONAL)
+
+**Minimal Example (just an image):**
+```json
+{
+  "image_url": "https://s3.amazonaws.com/.../product.jpg"
+}
+```
+
+**Response:** `201 Created` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "product-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Caramel Latte",
+  "description": "Our signature caramel latte...",
+  "price": 4.50,
+  "currency": "USD",
+  "image_url": "https://s3.amazonaws.com/.../caramel-latte.jpg",
+  "images": ["https://s3.amazonaws.com/.../latte-1.jpg"],
+  "category": "Beverages",
+  "sku": "LAT-CAR-001",
+  "status": "active",
+  "tags": ["coffee", "latte", "caramel"],
+  "metadata": {"calories": "240"},
+  "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T14:40:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/products', {
+  method: 'POST',
+  body: JSON.stringify({ 
+    name: 'Caramel Latte',
+    price: 4.50
+  })
+});
+const product = await response.json();
+console.log(product.id); // ✅ Direct access to ID!
+```
+
+**Use Cases:**
+1. **Quick Add** - Just upload image for fast promotion
+2. **Full Details** - Add complete product information
+3. **E-commerce** - Include prices for promotional content
+4. **AI Content** - Products automatically used in post generation
+
+**Errors:**
+- `400` - Invalid brand ID or request body
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to create product
+
+---
+
+### List Products
+
+Get all products for a brand.
+
+**Endpoint:** `GET /brands/:id/products`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Query Parameters:**
+- `status` (optional) - Filter by status: "active", "inactive", "draft"
+- `category` (optional) - Filter by category
+
+**Examples:**
+```bash
+# Get all products for current brand
+GET /brands/current/products
+
+# Get only active products
+GET /brands/current/products?status=active
+
+# Get products by category
+GET /brands/current/products?category=Beverages
+```
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **USES "data" KEY**
+```json
+{
+  "data": [
+    {
+      "id": "product-uuid-1",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "name": "Caramel Latte",
+      "description": "Our signature caramel latte...",
+      "price": 4.50,
+      "currency": "USD",
+      "image_url": "https://s3.amazonaws.com/.../latte.jpg",
+      "category": "Beverages",
+      "status": "active",
+      "created_at": "2025-11-27T14:40:00Z"
+    },
+    {
+      "id": "product-uuid-2",
+      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "name": "Chocolate Muffin",
+      "price": 3.00,
+      "currency": "USD",
+      "image_url": "https://s3.amazonaws.com/.../muffin.jpg",
+      "category": "Bakery",
+      "status": "active",
+      "created_at": "2025-11-27T14:45:00Z"
+    }
+  ],
+  "count": 2
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/products');
+const { data, count } = await response.json();
+console.log(`Found ${count} products`);
+data.forEach(product => {
+  if (product.price) {
+    console.log(`${product.name}: $${product.price}`);
+  }
+});
+```
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+- `500` - Failed to fetch products
+
+---
+
+### Get Product
+
+Get details of a specific product.
+
+**Endpoint:** `GET /products/:product_id`
+
+**Parameters:**
+- `:product_id` - Product UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "product-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Caramel Latte",
+  "description": "Our signature caramel latte made with premium espresso and real caramel",
+  "price": 4.50,
+  "currency": "USD",
+  "image_url": "https://s3.amazonaws.com/.../latte.jpg",
+  "images": ["https://s3.amazonaws.com/.../latte-1.jpg"],
+  "category": "Beverages",
+  "sku": "LAT-CAR-001",
+  "status": "active",
+  "tags": ["coffee", "latte", "caramel"],
+  "metadata": {"calories": "240"},
+  "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T14:40:00Z",
+  "brand": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "My Coffee Shop"
+  }
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/products/${productId}`);
+const product = await response.json();
+console.log(product.name, product.price);
+```
+
+**Errors:**
+- `400` - Invalid product ID
+- `401` - Unauthorized
+- `403` - Access denied (not your brand's product)
+- `404` - Product not found
+- `500` - Internal error
+
+---
+
+### Update Product
+
+Update an existing product.
+
+**Endpoint:** `PUT /products/:product_id`
+
+**Parameters:**
+- `:product_id` - Product UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "name": "Caramel Latte Supreme",
+  "price": 5.00,
+  "description": "Updated description",
+  "status": "active"
+}
+```
+
+**All fields are optional** - only include fields you want to update.
+
+**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+```json
+{
+  "id": "product-uuid",
+  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Caramel Latte Supreme",
+  "description": "Updated description",
+  "price": 5.00,
+  "currency": "USD",
+  "image_url": "https://s3.amazonaws.com/.../latte.jpg",
+  "category": "Beverages",
+  "status": "active",
+  "created_at": "2025-11-27T14:40:00Z",
+  "updated_at": "2025-11-27T15:00:00Z"
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/products/${productId}`, {
+  method: 'PUT',
+  body: JSON.stringify({ price: 5.00 })
+});
+const product = await response.json();
+console.log(product.updated_at); // ✅ See latest timestamp
+```
+
+**Errors:**
+- `400` - Invalid product ID or request body
+- `401` - Unauthorized
+- `403` - Access denied
+- `404` - Product not found
+- `500` - Failed to update product
+
+---
+
+### Delete Product
+
+Delete a product from the catalog.
+
+**Endpoint:** `DELETE /products/:product_id`
+
+**Parameters:**
+- `:product_id` - Product UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `204 No Content` ✨ **NO BODY (REST STANDARD)**
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/products/${productId}`, {
+  method: 'DELETE'
+});
+if (response.status === 204) {
+  console.log('✅ Product deleted successfully');
+}
+```
+
+**Behavior:**
+- Product is permanently deleted
+- AI will no longer reference this product in content generation
+- Does not affect existing posts that mention the product
+
+**Errors:**
+- `400` - Invalid product ID
+- `401` - Unauthorized
+- `403` - Access denied
+- `404` - Product not found
+- `500` - Failed to delete product
+
+---
+
+### 🤖 AI Integration with Products
+
+When you have products in your catalog:
+
+1. **Automatic Product Mentions**
+   - AI automatically references products in captions
+   - Product names and prices are naturally incorporated
+   - Especially effective for "product_highlights" theme
+
+2. **Smart Product Selection**
+   - AI selects relevant products based on content theme
+   - Rotates products to give each one exposure
+   - Considers product status (only uses "active" products)
+
+3. **Price Integration**
+   - Promotional posts can include pricing
+   - AI formats prices based on currency
+   - Works well for sales and special offers
+
+4. **Example Generated Content**
+
+**Without Products:**
+```
+"Start your day right with our amazing coffee! ☕
+Perfect for coffee lovers everywhere.
+#Coffee #MorningCoffee"
+```
+
+**With Products (Caramel Latte - $4.50):**
+```
+"Try our Caramel Latte for just $4.50! ☕✨
+Made with premium espresso and real caramel.
+Your perfect morning pick-me-up!
+#CaramelLatte #CoffeeLovers #MorningCoffee"
+```
+
+---
+
+### Real-World Product Examples
+
+**Example 1: Coffee Shop (Full Details)**
+```json
+{
+  "name": "Caramel Latte",
+  "description": "Premium espresso with caramel syrup",
+  "price": 4.50,
+  "currency": "USD",
+  "image_url": "https://...",
+  "category": "Beverages",
+  "tags": ["coffee", "latte", "caramel"]
+}
+```
+
+**Example 2: Restaurant (Quick Add)**
+```json
+{
+  "image_url": "https://.../new-dish.jpg",
+  "name": "Special of the Day"
+}
+```
+
+**Example 3: Retail (E-commerce Ready)**
+```json
+{
+  "name": "Summer Dress",
+  "description": "Floral print, 100% cotton",
+  "price": 89.99,
+  "currency": "USD",
+  "image_url": "https://.../dress-front.jpg",
+  "images": [
+    "https://.../dress-back.jpg",
+    "https://.../dress-detail.jpg"
+  ],
+  "category": "Women's Clothing",
+  "sku": "DRESS-SUM-001",
+  "tags": ["summer", "dress", "floral", "cotton"],
+  "metadata": {
+    "sizes": ["XS", "S", "M", "L", "XL"],
+    "colors": ["Blue", "Pink", "Yellow"]
+  }
+}
+```
+
+**Example 4: Service Business (No Price)**
+```json
+{
+  "name": "Hair Cut & Style",
+  "description": "Professional haircut with styling",
+  "image_url": "https://.../haircut.jpg",
+  "category": "Services"
+}
+```
 
 ---
 
@@ -2239,14 +2699,34 @@ curl -X POST http://localhost:8080/api/v1/posts \
 # Response: { "id": "post-uuid", "caption": "...", "status": "draft" }
 # ✅ ID is directly accessible!
 
-# 9. Delete a post (204 No Content)
-curl -X DELETE http://localhost:8080/api/v1/posts/POST_ID \
+# 9. 🛍️ NEW! Add a product to catalog
+curl -X POST http://localhost:8080/api/v1/brands/current/products \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Caramel Latte",
+    "price": 4.50,
+    "currency": "USD",
+    "image_url": "https://example.com/latte.jpg"
+  }'
+
+# Response: { "id": "product-uuid", "name": "Caramel Latte", "price": 4.50 }
+# ✅ ID is directly accessible!
+
+# 10. List products
+curl http://localhost:8080/api/v1/brands/current/products \
+  -H "Authorization: Bearer $TOKEN"
+
+# Response: { "data": [...], "count": 5 }
+
+# 11. Delete a product (204 No Content)
+curl -X DELETE http://localhost:8080/api/v1/products/PRODUCT_ID \
   -H "Authorization: Bearer $TOKEN"
 
 # Response: 204 No Content (empty body)
 # ✅ Check status code only!
 
-# 10. 🎨 NEW! Create AI-powered content plan (generates 30 posts!)
+# 12. 🎨 Create AI-powered content plan (AI uses your products!)
 curl -X POST http://localhost:8080/api/v1/brands/current/content-plan \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -2261,13 +2741,14 @@ curl -X POST http://localhost:8080/api/v1/brands/current/content-plan \
 
 # Response: Plan with 30 AI-generated posts!
 # { "id": "plan-uuid", "posts_generated": 30, "status": "completed" }
+# AI automatically includes your products in captions!
 
-# 11. Get all generated posts
+# 13. Get all generated posts
 curl http://localhost:8080/api/v1/content-plans/PLAN_ID/posts \
   -H "Authorization: Bearer $TOKEN"
 
 # Response: { "data": [...30 posts], "count": 30 }
-# All posts have AI-generated captions and are scheduled!
+# All posts have AI-generated captions with product details!
 ```
 
 ### Frontend Integration Examples
@@ -2338,6 +2819,31 @@ const createPost = async (postData) => {
 
 ## 📝 Changelog
 
+### ✨ Version 2.2.0 - Product Catalog Management
+
+**NEW FEATURE: Product Management**
+- 🛍️ Complete product catalog management
+- ✅ All fields optional (add just image or full details)
+- 🤖 AI automatically uses products in content generation
+- 💰 Price integration for promotional posts
+- 🏷️ Categories, tags, and custom metadata
+- 🌍 Multi-currency support (USD, LAK, THB, etc.)
+
+**New Endpoints:**
+- `POST /brands/:id/products` - Create product
+- `GET /brands/:id/products` - List products for brand
+- `GET /products/:product_id` - Get product details
+- `PUT /products/:product_id` - Update product
+- `DELETE /products/:product_id` - Delete product
+
+**AI Integration:**
+- Products are automatically included in AI-generated content
+- Product names, descriptions, and prices are naturally incorporated
+- Perfect for "product_highlights" content theme
+- Smart product selection based on theme and context
+
+---
+
 ### ✨ Version 2.1.0 - AI Marketing Consultant
 
 **NEW FEATURE: Content Plans**
@@ -2398,6 +2904,6 @@ const createPost = async (postData) => {
 ---
 
 **Last Updated:** 2025-11-27  
-**Version:** 2.1.0 - AI Marketing Consultant  
+**Version:** 2.2.0 - Product Catalog & AI Integration  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** AI-powered content planning with bulk post generation 🎨
+**NEW:** Product management + AI-powered content planning 🛍️🎨

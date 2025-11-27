@@ -165,6 +165,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	userHandler := handlers.NewUserHandler()
 	brandHandler := handlers.NewBrandHandler()
 	assetHandler := handlers.NewAssetHandler(s3Service)
+	productHandler := handlers.NewProductHandler()
 	postHandler := handlers.NewPostHandler()
 	socialHandler := handlers.NewSocialHandler(cfg.JWTSecret) // Using JWT secret for encryption
 	paymentHandler := handlers.NewPaymentHandler(cfg.PhajayAPIKey, cfg.PhajayAPISecret, cfg.PhajayWebhookSecret)
@@ -207,6 +208,16 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Post("/:id/assets", assetHandler.UploadAsset)
 	brands.Get("/:id/assets", assetHandler.ListAssets)
 	brands.Delete("/:id/assets/:asset_id", assetHandler.DeleteAsset)
+
+	// Product endpoints (product catalog management)
+	brands.Post("/:id/products", productHandler.CreateProduct) // Create product for brand
+	brands.Get("/:id/products", productHandler.ListProducts)   // List all products for brand
+
+	// Product management endpoints (access by product_id)
+	products := v1.Group("/products", authMiddleware)
+	products.Get("/:product_id", productHandler.GetProduct)       // Get specific product
+	products.Put("/:product_id", productHandler.UpdateProduct)    // Update product
+	products.Delete("/:product_id", productHandler.DeleteProduct) // Delete product
 
 	// Social connection endpoints
 	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)

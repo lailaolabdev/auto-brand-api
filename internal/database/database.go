@@ -74,6 +74,7 @@ func Migrate() error {
 		&models.User{},
 		&models.BrandProfile{},
 		&models.BrandAsset{},
+		&models.Product{},
 		&models.SocialConnection{},
 		&models.ContentPlan{},
 		&models.Post{},

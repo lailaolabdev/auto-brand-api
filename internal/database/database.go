@@ -84,6 +84,9 @@ func Migrate() error {
 		&models.Order{},
 		&models.OrderItem{},
 		&models.OrderStatusHistory{},
+		&models.DeviceToken{},
+		&models.Notification{},
+		&models.NotificationPreference{},
 	)
 
 	if err != nil {
@@ -239,6 +242,61 @@ func Migrate() error {
 		ON payment_txs(transaction_ref)
 	`).Error; err != nil {
 		log.Printf("⚠️ Warning: Could not create payments ref index: %v", err)
+	}
+
+	// Indexes for Notifications
+	log.Println("🔄 Creating indexes for notifications...")
+
+	// Index for user notifications (inbox)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_notifications_user 
+		ON notifications(user_id, created_at DESC)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create notifications user index: %v", err)
+	}
+
+	// Index for unread notifications
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_notifications_unread 
+		ON notifications(user_id, is_read)
+		WHERE is_read = false
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create notifications unread index: %v", err)
+	}
+
+	// Index for notification type filter
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_notifications_type 
+		ON notifications(user_id, type)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create notifications type index: %v", err)
+	}
+
+	// Index for pending notifications (not sent)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_notifications_pending 
+		ON notifications(is_sent, created_at)
+		WHERE is_sent = false
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create notifications pending index: %v", err)
+	}
+
+	// Index for expired notifications cleanup
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_notifications_expires 
+		ON notifications(expires_at)
+		WHERE expires_at IS NOT NULL
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create notifications expires index: %v", err)
+	}
+
+	// Index for device tokens by user
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_device_tokens_user 
+		ON device_tokens(user_id, is_active)
+		WHERE is_active = true
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create device tokens user index: %v", err)
 	}
 
 	log.Println("✅ Database migrations and indexes completed")

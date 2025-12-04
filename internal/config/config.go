@@ -43,6 +43,9 @@ type Config struct {
 	// Facebook/Meta Integration
 	Facebook FacebookConfig
 
+	// Firebase Cloud Messaging (Push Notifications)
+	FCM FCMConfig
+
 	// Security Settings
 	Security SecurityConfig
 }
@@ -65,6 +68,13 @@ type PhapayConfig struct {
 	CallbackURL   string // URL for payment callbacks (your server)
 	SuccessURL    string // URL to redirect after successful payment
 	CancelURL     string // URL to redirect after cancelled payment
+}
+
+// FCMConfig holds Firebase Cloud Messaging configuration for push notifications
+type FCMConfig struct {
+	ServerKey          string // Legacy FCM Server Key (simpler approach)
+	ProjectID          string // Firebase Project ID (for v1 API)
+	ServiceAccountPath string // Path to service account JSON file (for v1 API)
 }
 
 // SecurityConfig holds security-related configuration
@@ -121,6 +131,12 @@ func Load() (*Config, error) {
 			AppSecret:          getEnv("FACEBOOK_APP_SECRET", ""),
 			WebhookVerifyToken: getEnv("FACEBOOK_WEBHOOK_VERIFY_TOKEN", ""),
 			GraphAPIVersion:    getEnv("FACEBOOK_GRAPH_API_VERSION", "v18.0"),
+		},
+
+		FCM: FCMConfig{
+			ServerKey:          getEnv("FCM_SERVER_KEY", ""),
+			ProjectID:          getEnv("FCM_PROJECT_ID", ""),
+			ServiceAccountPath: getEnv("FCM_SERVICE_ACCOUNT_PATH", ""),
 		},
 
 		Security: SecurityConfig{

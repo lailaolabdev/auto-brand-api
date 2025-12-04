@@ -97,6 +97,17 @@ func main() {
 		log.Println("⚠️ Phapay payment service not configured (will use mock payments)")
 	}
 
+	// Initialize Notification service (FCM Push Notifications)
+	notificationService := services.NewNotificationService(&cfg.FCM, database.GetDB())
+	if notificationService.IsConfigured() {
+		log.Println("✅ Notification service initialized (FCM)")
+	} else {
+		log.Println("⚠️ Notification service not configured (will use mock notifications)")
+	}
+
+	// Initialize Notification Queue service
+	notificationQueueService := services.NewNotificationQueueService()
+
 	// Initialize cron scheduler
 	scheduler := jobs.NewScheduler()
 
@@ -202,8 +213,18 @@ func main() {
 	defer webhookWorker.Stop()
 	log.Println("✅ Webhook worker started (3 goroutines)")
 
+	// Initialize and start Notification Worker (sends push notifications)
+	notificationWorker := jobs.NewNotificationWorker(
+		notificationService,
+		notificationQueueService,
+		3, // number of worker goroutines
+	)
+	notificationWorker.Start()
+	defer notificationWorker.Stop()
+	log.Println("✅ Notification worker started (3 goroutines)")
+
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, webhookQueueService, phapayService)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, webhookQueueService, phapayService, notificationService, notificationQueueService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -228,7 +249,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -280,6 +301,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Analytics handler (dashboard metrics)
 	analyticsHandler := handlers.NewAnalyticsHandler()
+
+	// Notification handler (push notifications)
+	notificationHandler := handlers.NewNotificationHandler(notificationService, notificationQueueService)
 
 	// Auth middleware
 	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
@@ -395,6 +419,20 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	contentPlans.Post("/:plan_id/duplicate", contentPlanHandler.DuplicatePlan) // Duplicate plan
 	contentPlans.Delete("/:plan_id", contentPlanHandler.DeleteContentPlan)     // Delete plan and posts
 
+	// Notification endpoints (push notifications)
+	notifications := v1.Group("/notifications", authMiddleware)
+	notifications.Post("/register-device", notificationHandler.RegisterDevice)                  // Register FCM token
+	notifications.Delete("/unregister-device/:device_id", notificationHandler.UnregisterDevice) // Remove device
+	notifications.Get("/", notificationHandler.ListNotifications)                               // List notifications (inbox)
+	notifications.Get("/unread-count", notificationHandler.GetUnreadCount)                      // Get unread count (badge)
+	notifications.Patch("/read-all", notificationHandler.MarkAllAsRead)                         // Mark all as read
+	notifications.Get("/preferences", notificationHandler.GetPreferences)                       // Get notification preferences
+	notifications.Put("/preferences", notificationHandler.UpdatePreferences)                    // Update preferences
+	notifications.Get("/devices", notificationHandler.ListDevices)                              // List registered devices
+	notifications.Get("/:id", notificationHandler.GetNotification)                              // Get specific notification
+	notifications.Patch("/:id/read", notificationHandler.MarkAsRead)                            // Mark as read
+	notifications.Delete("/:id", notificationHandler.DeleteNotification)                        // Delete notification
+
 	// --- Admin/Testing Routes (Protected) ---
 	admin := v1.Group("/admin", authMiddleware)
 
@@ -418,6 +456,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 			"jobs": scheduler.ListJobs(),
 		})
 	})
+
+	// Notification queue stats
+	admin.Get("/notifications/queue-stats", notificationHandler.GetQueueStats)
 
 	// 404 handler
 	app.Use(func(c *fiber.Ctx) error {

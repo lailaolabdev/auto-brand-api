@@ -89,6 +89,14 @@ func main() {
 	webhookQueueService := services.NewWebhookQueueService()
 	log.Println("✅ Webhook queue service initialized (Redis)")
 
+	// Initialize Phapay payment service (Laos)
+	phapayService := services.NewPhapayService(cfg.Phapay)
+	if phapayService.IsConfigured() {
+		log.Println("✅ Phapay payment service initialized")
+	} else {
+		log.Println("⚠️ Phapay payment service not configured (will use mock payments)")
+	}
+
 	// Initialize cron scheduler
 	scheduler := jobs.NewScheduler()
 
@@ -195,7 +203,7 @@ func main() {
 	log.Println("✅ Webhook worker started (3 goroutines)")
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, webhookQueueService)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, webhookQueueService, phapayService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -220,7 +228,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, webhookQueueService *services.WebhookQueueService) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -255,7 +263,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	productHandler := handlers.NewProductHandler()
 	postHandler := handlers.NewPostHandler()
 	socialHandler := handlers.NewSocialHandler(cfg.JWTSecret) // Using JWT secret for encryption
-	paymentHandler := handlers.NewPaymentHandler(cfg.PhajayAPIKey, cfg.PhajayAPISecret, cfg.PhajayWebhookSecret)
+	paymentHandler := handlers.NewPaymentHandler(phapayService)
 
 	// Content plan handler (AI-powered content strategy) - uses strategyService from main()
 	contentPlanHandler := handlers.NewContentPlanHandler(strategyService)
@@ -283,7 +291,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Webhooks (public - these don't require auth, they're called by external services)
 	webhooks := v1.Group("/webhooks")
-	webhooks.Post("/phajay", paymentHandler.PhajayWebhook)
+	webhooks.Post("/phapay", paymentHandler.PhapayWebhook)
 
 	// Facebook/Meta webhooks (for AI Chatbot)
 	webhooks.Get("/facebook", webhookHandler.VerifyFacebookWebhook)  // Facebook verification challenge
@@ -345,6 +353,16 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	orders.Patch("/:order_id/status", orderHandler.UpdateOrderStatus) // Update order status
 	orders.Post("/:order_id/cancel", orderHandler.CancelOrder)        // Cancel order
 	orders.Delete("/:order_id", orderHandler.DeleteOrder)             // Delete order
+
+	// Order payment endpoints
+	orders.Post("/:order_id/payments", paymentHandler.CreateOrderPayment) // Create payment for order
+	orders.Get("/:order_id/payments", paymentHandler.GetOrderPayments)    // List payments for order
+
+	// Payment management endpoints (access by payment_id)
+	payments := v1.Group("/payments", authMiddleware)
+	payments.Get("/:payment_id", paymentHandler.GetPaymentStatus)      // Get payment status
+	payments.Post("/:payment_id/refund", paymentHandler.RefundPayment) // Refund payment
+	payments.Post("/:payment_id/cancel", paymentHandler.CancelPayment) // Cancel pending payment
 
 	// Post endpoints
 	posts := v1.Group("/posts", authMiddleware)

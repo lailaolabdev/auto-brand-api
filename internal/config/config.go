@@ -34,10 +34,8 @@ type Config struct {
 	// Google Gemini AI (Simple API Key approach)
 	GeminiAPIKey string
 
-	// Phajay Payment
-	PhajayAPIKey        string
-	PhajayAPISecret     string
-	PhajayWebhookSecret string
+	// Phapay Payment (Laos)
+	Phapay PhapayConfig
 
 	// SMS Provider
 	SMSAPIKey string
@@ -55,6 +53,18 @@ type FacebookConfig struct {
 	AppSecret          string // Facebook App Secret
 	WebhookVerifyToken string // Token for webhook verification
 	GraphAPIVersion    string // e.g., "v18.0"
+}
+
+// PhapayConfig holds Phapay payment gateway configuration (Laos)
+type PhapayConfig struct {
+	BaseURL       string // API base URL (e.g., "https://api.phajay.co/v1")
+	MerchantID    string // Merchant ID from Phapay
+	APIKey        string // API Key for authentication
+	APISecret     string // API Secret for signing requests
+	WebhookSecret string // Secret for verifying webhook signatures
+	CallbackURL   string // URL for payment callbacks (your server)
+	SuccessURL    string // URL to redirect after successful payment
+	CancelURL     string // URL to redirect after cancelled payment
 }
 
 // SecurityConfig holds security-related configuration
@@ -93,9 +103,16 @@ func Load() (*Config, error) {
 
 		GeminiAPIKey: getEnv("GEMINI_API_KEY", ""),
 
-		PhajayAPIKey:        getEnv("PHAJAY_API_KEY", ""),
-		PhajayAPISecret:     getEnv("PHAJAY_API_SECRET", ""),
-		PhajayWebhookSecret: getEnv("PHAJAY_WEBHOOK_SECRET", ""),
+		Phapay: PhapayConfig{
+			BaseURL:       getEnv("PHAPAY_BASE_URL", "https://api.phajay.co/v1"),
+			MerchantID:    getEnv("PHAPAY_MERCHANT_ID", ""),
+			APIKey:        getEnv("PHAPAY_API_KEY", ""),
+			APISecret:     getEnv("PHAPAY_API_SECRET", ""),
+			WebhookSecret: getEnv("PHAPAY_WEBHOOK_SECRET", ""),
+			CallbackURL:   getEnv("PHAPAY_CALLBACK_URL", ""),
+			SuccessURL:    getEnv("PHAPAY_SUCCESS_URL", ""),
+			CancelURL:     getEnv("PHAPAY_CANCEL_URL", ""),
+		},
 
 		SMSAPIKey: getEnv("SMS_API_KEY", ""),
 

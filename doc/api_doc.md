@@ -3704,14 +3704,200 @@ When a customer orders via AI chatbot:
 
 ## Payments
 
-### Create Checkout Session
+### 💳 Payment Integration - Phapay (Laos)
 
-Create a Phajay payment checkout session.
+The payment system integrates with **Phapay** payment gateway for Laos, supporting:
+- **BCEL OnePay** - Most popular in Laos
+- **LDB** - Lao Development Bank
+- **JDB** - Joint Development Bank
+- **APB** - Agricultural Promotion Bank
+- **LVB** - Lao-Viet Bank
+- **Phongsavanh Bank**
+- **BIC Lao**
 
-**Endpoint:** `POST /brands/:id/checkout`
+**Payment Flow:**
+1. Create payment request for order
+2. Redirect customer to payment URL or show QR code
+3. Customer completes payment on Phapay
+4. Phapay sends webhook notification
+5. Order status automatically updated to "paid"
+
+---
+
+### Create Order Payment ⭐ **NEW**
+
+Create a payment request for an order. Returns payment URL and QR code for customer.
+
+**Endpoint:** `POST /orders/:order_id/payments`
 
 **Parameters:**
-- `:id` - Brand UUID or "current"
+- `:order_id` - Order UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request (Optional):**
+```json
+{
+  "provider": "phapay"
+}
+```
+
+**Provider Options:**
+- `phapay` (default) - Phapay payment gateway
+- `bcel_onepay` - BCEL OnePay direct
+- `cod` - Cash on delivery (no payment URL)
+
+**Response:** `201 Created`
+```json
+{
+  "payment_id": "550e8400-e29b-41d4-a716-446655440001",
+  "transaction_ref": "PAY-20251204-143025-a1b2c3d4",
+  "order_id": "550e8400-e29b-41d4-a716-446655440000",
+  "order_number": "ORD-20251204-abc12",
+  "amount": 125000.00,
+  "currency": "LAK",
+  "payment_url": "https://api.phajay.co/pay/INV_a1b2c3d4",
+  "qr_code_url": "https://api.phajay.co/qr/INV_a1b2c3d4.png",
+  "qr_code_data": "00020101021229390016...",
+  "expires_at": "2025-12-04T15:00:25Z",
+  "status": "pending",
+  "provider": "phapay"
+}
+```
+
+**Usage:**
+1. Call this endpoint to get payment URL
+2. Redirect customer to `payment_url` or display `qr_code_url`
+3. Customer completes payment
+4. Webhook updates order status automatically
+5. Or poll `GET /payments/:payment_id` for status
+
+**Re-using Existing Payment:**
+If a pending payment exists for the order (not expired), it returns the existing payment instead of creating a new one.
+
+**Errors:**
+- `400` - Order cannot accept payment in current status
+- `401` - Unauthorized
+- `404` - Order not found or access denied
+- `500` - Failed to create payment
+
+---
+
+### Get Payment Status ⭐ **NEW**
+
+Get current status of a payment. Checks real-time status with Phapay if payment is pending.
+
+**Endpoint:** `GET /payments/:payment_id`
+
+**Parameters:**
+- `:payment_id` - Payment UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440001",
+  "transaction_ref": "PAY-20251204-143025-a1b2c3d4",
+  "order_id": "550e8400-e29b-41d4-a716-446655440000",
+  "provider": "phapay",
+  "invoice_id": "INV_a1b2c3d4",
+  "amount": 125000.00,
+  "currency": "LAK",
+  "status": "paid",
+  "payment_url": "https://api.phajay.co/pay/INV_a1b2c3d4",
+  "paid_at": "2025-12-04T14:35:00Z",
+  "fee": 1250.00,
+  "customer_name": "ສົມຈິດ ວິໄລພັນ",
+  "customer_phone": "+8562098765432",
+  "created_at": "2025-12-04T14:30:25Z",
+  "updated_at": "2025-12-04T14:35:00Z"
+}
+```
+
+**Payment Statuses:**
+| Status | Description |
+|--------|-------------|
+| `pending` | Payment created, waiting for customer |
+| `processing` | Payment being processed |
+| `paid` | Payment successful ✅ |
+| `failed` | Payment failed |
+| `expired` | Payment link expired (30 min default) |
+| `cancelled` | Payment cancelled by user or admin |
+| `refunded` | Payment fully refunded |
+| `partial` | Payment partially refunded |
+
+**Errors:**
+- `400` - Invalid payment ID format
+- `401` - Unauthorized
+- `404` - Payment not found or access denied
+
+---
+
+### List Order Payments ⭐ **NEW**
+
+List all payment attempts for an order.
+
+**Endpoint:** `GET /orders/:order_id/payments`
+
+**Parameters:**
+- `:order_id` - Order UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440002",
+      "transaction_ref": "PAY-20251204-143025-a1b2c3d4",
+      "provider": "phapay",
+      "amount": 125000.00,
+      "currency": "LAK",
+      "status": "paid",
+      "paid_at": "2025-12-04T14:35:00Z",
+      "created_at": "2025-12-04T14:30:25Z"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440001",
+      "transaction_ref": "PAY-20251204-140000-x1y2z3w4",
+      "provider": "phapay",
+      "amount": 125000.00,
+      "currency": "LAK",
+      "status": "expired",
+      "created_at": "2025-12-04T14:00:00Z"
+    }
+  ],
+  "count": 2
+}
+```
+
+**Errors:**
+- `400` - Invalid order ID format
+- `401` - Unauthorized
+- `404` - Order not found or access denied
+
+---
+
+### Refund Payment ⭐ **NEW**
+
+Refund a payment (full or partial).
+
+**Endpoint:** `POST /payments/:payment_id/refund`
+
+**Parameters:**
+- `:payment_id` - Payment UUID
 
 **Headers:**
 ```
@@ -3722,46 +3908,150 @@ Content-Type: application/json
 **Request:**
 ```json
 {
-  "plan": "premium",
-  "billing_cycle": "monthly"
+  "amount": 50000.00,
+  "reason": "Customer returned item"
 }
 ```
 
-**Plans:**
-- `basic` - Basic features
-- `premium` - Premium features  
-- `enterprise` - Enterprise features
-
-**Billing Cycles:**
-- `monthly` - Billed monthly
-- `yearly` - Billed yearly (discounted)
+**Fields:**
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `amount` | number | No | Refund amount. Omit for full refund |
+| `reason` | string | Yes | Reason for refund |
 
 **Response:** `200 OK`
 ```json
 {
-  "checkout_url": "https://payment.phajay.com/checkout/...",
-  "session_id": "session-id",
-  "amount": 2999,
-  "currency": "USD"
+  "message": "Refund processed successfully",
+  "refund_ref": "REF_e5f6g7h8",
+  "refund_amount": 50000.00,
+  "payment": {
+    "id": "550e8400-e29b-41d4-a716-446655440001",
+    "status": "partial",
+    "amount": 125000.00,
+    "refund_amount": 50000.00,
+    "refund_reason": "Customer returned item",
+    "refunded_at": "2025-12-04T15:00:00Z"
+  }
 }
 ```
 
-**Usage:**
-1. Create checkout session
-2. Redirect user to `checkout_url`
-3. User completes payment
-4. Phajay sends webhook to your server
-5. Subscription is activated
+**Refund Rules:**
+- Can only refund `paid` payments
+- Partial refunds allowed (specify `amount`)
+- Full refund if `amount` is omitted
+- Cannot refund more than original amount
+- Order status updated to `refunded` after full refund
 
 **Errors:**
-- `400` - Invalid plan or billing cycle
+- `400` - Cannot refund in current status / amount exceeds available
 - `401` - Unauthorized
-- `404` - Brand not found
-- `500` - Failed to create checkout
+- `404` - Payment not found or access denied
+- `500` - Refund processing failed
 
 ---
 
-### Get Subscription Status
+### Cancel Payment ⭐ **NEW**
+
+Cancel a pending payment.
+
+**Endpoint:** `POST /payments/:payment_id/cancel`
+
+**Parameters:**
+- `:payment_id` - Payment UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "message": "Payment cancelled successfully",
+  "payment": {
+    "id": "550e8400-e29b-41d4-a716-446655440001",
+    "status": "cancelled",
+    "cancelled_at": "2025-12-04T14:45:00Z"
+  }
+}
+```
+
+**Cancel Rules:**
+- Can only cancel `pending` or `processing` payments
+- Order status reverts to `pending` after cancellation
+- Customer can create new payment request
+
+**Errors:**
+- `400` - Cannot cancel in current status
+- `401` - Unauthorized
+- `404` - Payment not found or access denied
+
+---
+
+### Phapay Webhook ⭐ **UPDATED**
+
+Handle payment webhooks from Phapay (server-to-server). Called automatically when payment status changes.
+
+**Endpoint:** `POST /webhooks/phapay`
+
+**Headers:**
+```
+X-Phapay-Signature: hmac-sha256-signature
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "event": "payment.success",
+  "invoice_id": "INV_a1b2c3d4",
+  "transaction_id": "TXN_123456789",
+  "order_id": "550e8400-e29b-41d4-a716-446655440000",
+  "merchant_id": "your-merchant-id",
+  "amount": 125000.00,
+  "currency": "LAK",
+  "status": "paid",
+  "paid_amount": 125000.00,
+  "paid_at": "2025-12-04T14:35:00Z",
+  "payment_method": "bcel_onepay",
+  "fee": 1250.00,
+  "timestamp": "2025-12-04T14:35:01Z",
+  "signature": "hmac-sha256-signature"
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "message": "Webhook processed successfully"
+}
+```
+
+**Webhook Events:**
+| Event | Description | Action |
+|-------|-------------|--------|
+| `payment.success` | Payment completed | Order → `paid` |
+| `payment.failed` | Payment failed | Payment → `failed` |
+| `payment.expired` | Payment link expired | Payment → `expired` |
+| `payment.cancelled` | Payment cancelled | Payment → `cancelled` |
+| `refund.completed` | Refund processed | Payment → `refunded`/`partial` |
+
+**Security:**
+- Signature verified using HMAC-SHA256 with webhook secret
+- Idempotent (duplicate webhooks safely ignored)
+- Stores raw webhook payload for audit
+
+**Automatic Actions on Payment Success:**
+1. Payment status → `paid`
+2. Order status → `paid`
+3. Order `paid_at` timestamp set
+4. Status history entry created
+5. Ready for preparation/delivery
+
+---
+
+### Get Subscription Status (Legacy)
 
 Get current subscription status for a brand.
 
@@ -3778,76 +4068,46 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
 **Response:** `200 OK`
 ```json
 {
-  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
   "subscription_status": "active",
-  "plan": "premium",
-  "billing_cycle": "monthly",
-  "current_period_end": "2025-12-27T00:00:00Z",
-  "cancel_at_period_end": false
+  "subscription_expiry": "2025-12-27T00:00:00Z",
+  "payments": [
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440001",
+      "transaction_ref": "PAY-20251127-100000-abcd1234",
+      "provider": "phapay",
+      "amount": 29.00,
+      "currency": "USD",
+      "status": "paid",
+      "created_at": "2025-11-27T10:00:00Z",
+      "paid_at": "2025-11-27T10:05:00Z"
+    }
+  ]
 }
 ```
-
-**Subscription Status:**
-- `trial` - Free trial period
-- `active` - Active subscription
-- `past_due` - Payment failed
-- `canceled` - Subscription canceled
-- `expired` - Trial or subscription expired
-
-**Errors:**
-- `400` - Invalid brand ID
-- `401` - Unauthorized
-- `404` - Brand not found
-- `500` - Failed to fetch subscription
 
 ---
 
-### Phajay Webhook
+### Payment Configuration
 
-Handle payment webhooks from Phajay (server-to-server).
-
-**Endpoint:** `POST /webhooks/phajay`
-
-**Headers:**
-```
-X-Phajay-Signature: webhook-signature
-Content-Type: application/json
-```
-
-**Request:**
-```json
-{
-  "event": "payment.succeeded",
-  "data": {
-    "session_id": "session-id",
-    "amount": 2999,
-    "currency": "USD",
-    "metadata": {
-      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
-      "user_id": "32b84601-0324-4f6e-8222-eea39690c7f7"
-    }
-  }
-}
+**Environment Variables:**
+```bash
+# Phapay Configuration
+PHAPAY_BASE_URL=https://api.phajay.co/v1
+PHAPAY_MERCHANT_ID=your-merchant-id
+PHAPAY_API_KEY=your-api-key
+PHAPAY_API_SECRET=your-api-secret
+PHAPAY_WEBHOOK_SECRET=your-webhook-secret
+PHAPAY_CALLBACK_URL=https://your-api.com/api/v1/webhooks/phapay
+PHAPAY_SUCCESS_URL=https://your-app.com/payment/success
+PHAPAY_CANCEL_URL=https://your-app.com/payment/cancel
 ```
 
-**Response:** `200 OK`
-```json
-{
-  "received": true
-}
-```
-
-**Events:**
-- `payment.succeeded` - Payment completed
-- `payment.failed` - Payment failed
-- `subscription.created` - Subscription created
-- `subscription.updated` - Subscription updated
-- `subscription.canceled` - Subscription canceled
-
-**Security:**
-- Signature is verified using webhook secret
-- Only accepts requests from Phajay IPs
-- Idempotent (duplicate webhooks ignored)
+**Testing Without Phapay:**
+If Phapay is not configured, the system automatically creates mock payments:
+- Mock payment URLs (sandbox)
+- Mock QR codes
+- Use `GET /payments/:payment_id` to manually check status
+- Update order status manually for testing
 
 ---
 
@@ -4163,6 +4423,43 @@ const createPost = async (postData) => {
 
 ## 📝 Changelog
 
+### 💳 Version 2.7.0 - Payment Integration (Phase 3)
+
+**🎯 MAJOR UPDATE: Phapay Payment Gateway Integration for Laos!**
+
+**Payment Features:**
+- 💳 **Phapay Integration** - Full payment gateway for Laos
+- 🏦 **Multiple Banks** - BCEL, LDB, JDB, APB, LVB, Phongsavanh, BIC
+- 📱 **QR Payments** - Generate QR codes for mobile payments
+- 🔗 **Payment Links** - Redirect customers to secure payment page
+- 💵 **Multi-Currency** - LAK, THB, USD support
+- 🔄 **Refunds** - Full and partial refund support
+- ❌ **Cancellation** - Cancel pending payments
+- 📡 **Webhooks** - Automatic order status updates
+
+**New Endpoints:**
+- `POST /orders/:order_id/payments` - Create payment for order
+- `GET /payments/:payment_id` - Get payment status (real-time)
+- `GET /orders/:order_id/payments` - List all payments for order
+- `POST /payments/:payment_id/refund` - Refund payment
+- `POST /payments/:payment_id/cancel` - Cancel pending payment
+- `POST /webhooks/phapay` - Receive payment notifications
+
+**Payment Flow:**
+1. Create payment → Get URL + QR code
+2. Customer pays via bank app
+3. Webhook received automatically
+4. Order status → `paid`
+5. Ready for fulfillment
+
+**Auto-Order Integration:**
+- 🤖 AI Chatbot creates order → Customer receives payment link
+- 📱 Customer scans QR or clicks link
+- ✅ Payment confirmed via webhook
+- 📦 Order ready for preparation
+
+---
+
 ### 🛒 Version 2.6.0 - E-Commerce Orders (Phase 2)
 
 **🎯 MAJOR UPDATE: Order System + Redis Queue for Millions of Messages!**
@@ -4425,6 +4722,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-04  
-**Version:** 2.6.0 - E-Commerce Orders (Phase 2)  
+**Version:** 2.7.0 - Payment Integration (Phase 3)  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Order System + Redis Queue for millions of webhooks! Auto-create orders from AI chat 🛒📦⚡
+**NEW:** Phapay payment integration for Laos! 💳 QR payments, webhooks, refunds & more! 🇱🇦💰

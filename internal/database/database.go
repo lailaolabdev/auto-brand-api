@@ -197,6 +197,50 @@ func Migrate() error {
 		log.Printf("⚠️ Warning: Could not create order items index: %v", err)
 	}
 
+	// Indexes for Payments
+	log.Println("🔄 Creating indexes for payments...")
+
+	// Index for payments by order
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_payment_txs_order 
+		ON payment_txs(order_id, created_at DESC)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create payments order index: %v", err)
+	}
+
+	// Index for payments by brand
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_payment_txs_brand 
+		ON payment_txs(brand_id, created_at DESC)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create payments brand index: %v", err)
+	}
+
+	// Index for payment status queries
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_payment_txs_status 
+		ON payment_txs(status)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create payments status index: %v", err)
+	}
+
+	// Index for finding pending payments by invoice
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_payment_txs_invoice 
+		ON payment_txs(invoice_id)
+		WHERE invoice_id IS NOT NULL AND invoice_id != ''
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create payments invoice index: %v", err)
+	}
+
+	// Index for finding payments by transaction ref
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_payment_txs_ref 
+		ON payment_txs(transaction_ref)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create payments ref index: %v", err)
+	}
+
 	log.Println("✅ Database migrations and indexes completed")
 
 	return nil

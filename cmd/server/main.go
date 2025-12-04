@@ -302,6 +302,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Analytics handler (dashboard metrics)
 	analyticsHandler := handlers.NewAnalyticsHandler()
 
+	// Conversation handler (AI chatbot conversations)
+	conversationHandler := handlers.NewConversationHandler()
+
 	// Notification handler (push notifications)
 	notificationHandler := handlers.NewNotificationHandler(notificationService, notificationQueueService)
 
@@ -377,6 +380,17 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Get("/:id/analytics/conversations", analyticsHandler.GetConversationAnalytics) // Conversation metrics
 	brands.Get("/:id/analytics/payments", analyticsHandler.GetPaymentAnalytics)           // Payment/revenue metrics
 	brands.Get("/:id/analytics/content", analyticsHandler.GetContentAnalytics)            // Content performance
+
+	// Conversation endpoints (AI chatbot conversations)
+	brands.Get("/:id/conversations", conversationHandler.ListConversations)          // List conversations for brand
+	brands.Get("/:id/conversations/stats", conversationHandler.GetConversationStats) // Get conversation stats
+
+	// Conversation management endpoints (access by conversation_id)
+	conversations := v1.Group("/conversations", authMiddleware)
+	conversations.Get("/:id", conversationHandler.GetConversation)                  // Get conversation with messages
+	conversations.Get("/:id/messages", conversationHandler.GetConversationMessages) // Get messages (paginated)
+	conversations.Patch("/:id", conversationHandler.UpdateConversation)             // Update conversation
+	conversations.Post("/:id/close", conversationHandler.CloseConversation)         // Close conversation
 
 	// Order management endpoints (access by order_id)
 	orders := v1.Group("/orders", authMiddleware)

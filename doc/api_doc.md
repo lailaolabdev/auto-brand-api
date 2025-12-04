@@ -19,12 +19,13 @@
 7. [Content Plans (AI Marketing Consultant)](#content-plans)
 8. [Social Connections](#social-connections)
 9. [AI Chatbot & Webhooks](#ai-chatbot--webhooks)
-10. [Orders (E-Commerce)](#orders-e-commerce)
-11. [Payments](#payments)
-12. [Analytics Dashboard](#analytics-dashboard)
-13. [Notifications (Push)](#notifications-push) ⭐ **NEW**
-14. [Error Codes](#error-codes)
-15. [Rate Limiting](#rate-limiting)
+10. [Conversations](#conversations) ⭐ **NEW**
+11. [Orders (E-Commerce)](#orders-e-commerce)
+12. [Payments](#payments)
+13. [Analytics Dashboard](#analytics-dashboard)
+14. [Notifications (Push)](#notifications-push)
+15. [Error Codes](#error-codes)
+16. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -3261,26 +3262,31 @@ FACEBOOK_GRAPH_API_VERSION=v18.0
 The chatbot works automatically once webhooks are configured. For a custom chat interface:
 
 ```javascript
-// Example: Display conversation for customer support dashboard
+// Customer support dashboard - see full API in "Conversations" section
 
-// Get conversations for brand
-const response = await fetch('/api/v1/brands/current/conversations', {
+// Get conversations for brand (with filters)
+const response = await fetch('/api/v1/brands/current/conversations?active=true', {
   headers: { 'Authorization': `Bearer ${token}` }
 });
-const { data: conversations } = await response.json();
+const { data: conversations, count } = await response.json();
+console.log(`Found ${count} active conversations`);
 
-// Get messages for a conversation
-const messagesResponse = await fetch(`/api/v1/conversations/${conversationId}/messages`, {
+// Get full conversation with messages
+const convResponse = await fetch(`/api/v1/conversations/${conversationId}`, {
   headers: { 'Authorization': `Bearer ${token}` }
 });
-const { data: messages } = await messagesResponse.json();
+const conversation = await convResponse.json();
 
 // Display in UI
-messages.forEach(msg => {
+console.log(`Customer: ${conversation.customer_name}`);
+console.log(`State: ${conversation.state}`);
+conversation.messages.forEach(msg => {
   const sender = msg.sender === 'customer' ? '👤' : '🤖';
   console.log(`${sender} ${msg.content}`);
 });
 ```
+
+**📚 See full [Conversations API](#conversations) section for all endpoints.**
 
 ---
 
@@ -3327,6 +3333,499 @@ Response:
   "timestamp": "2025-12-04T10:00:00Z"
 }
 ```
+
+---
+
+## Conversations
+
+### 💬 Conversation Management
+
+Manage AI chatbot conversations with your customers. View conversation history, update customer info, and track conversation states.
+
+**Key Features:**
+- 📋 **List Conversations** - View all customer conversations
+- 🔍 **Filter & Search** - Find by state, platform, language, or customer
+- 📜 **Message History** - Full conversation with AI analysis
+- ✏️ **Update Info** - Edit customer details and state
+- 📊 **Statistics** - Conversion rates, language distribution
+
+---
+
+### List Conversations
+
+Get all conversations for a brand with filtering and pagination.
+
+**Endpoint:** `GET /brands/:id/conversations`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Query Parameters:**
+- `state` (optional) - Filter by state: "new", "browsing", "inquiry", "interested", "collecting_info", "order_created", "payment_sent", "paid", "delivering", "completed", "cancelled", "abandoned"
+- `platform` (optional) - Filter by platform: "facebook", "instagram", "tiktok", "messenger", "line"
+- `language` (optional) - Filter by detected language: "lo", "th", "en"
+- `converted` (optional) - Filter by conversion status: "true" or "false"
+- `search` (optional) - Search by customer name, phone, or platform ID
+- `active` (optional) - Filter active conversations (message in last 24h): "true"
+- `since` (optional) - Filter conversations created after date (RFC3339)
+- `page` (optional) - Page number (default: 1)
+- `limit` (optional) - Results per page (default: 20, max: 100)
+
+**Examples:**
+```bash
+# Get all conversations for current brand
+GET /brands/current/conversations
+
+# Get active conversations only
+GET /brands/current/conversations?active=true
+
+# Get conversations from Facebook
+GET /brands/current/conversations?platform=facebook
+
+# Get Lao language conversations
+GET /brands/current/conversations?language=lo
+
+# Search by customer name
+GET /brands/current/conversations?search=John
+
+# Get conversations that converted to orders
+GET /brands/current/conversations?converted=true
+
+# Combine filters
+GET /brands/current/conversations?platform=facebook&state=interested&active=true
+```
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "id": "conv-uuid",
+      "brand_id": "brand-uuid",
+      "user_id": "user-uuid",
+      "platform": "facebook",
+      "platform_thread_id": "FB_THREAD_123",
+      "customer_platform_id": "FB_USER_456",
+      "customer_name": "ສົມຈິດ ວິໄລພັນ",
+      "customer_profile_photo": "https://...",
+      "state": "interested",
+      "last_intent": "product_inquiry",
+      "current_product": "product-uuid",
+      "customer_phone": "+8562098765432",
+      "customer_address": "ບ້ານດົງໂດກ, ນະຄອນຫຼວງວຽງຈັນ",
+      "message_count": 12,
+      "last_message_at": "2025-12-04T10:30:00Z",
+      "detected_language": "lo",
+      "converted_to_order": false,
+      "created_at": "2025-12-04T09:00:00Z",
+      "updated_at": "2025-12-04T10:30:00Z"
+    }
+  ],
+  "count": 25
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/conversations', {
+  headers: { 'Authorization': `Bearer ${token}` }
+});
+const { data, count } = await response.json();
+console.log(`Found ${count} conversations`);
+data.forEach(conv => {
+  console.log(`${conv.customer_name}: ${conv.state}`);
+});
+```
+
+**Errors:**
+- `401` - Unauthorized
+- `404` - Brand not found or access denied
+- `500` - Failed to fetch conversations
+
+---
+
+### Get Conversation
+
+Get a specific conversation with its messages.
+
+**Endpoint:** `GET /conversations/:id`
+
+**Parameters:**
+- `:id` - Conversation UUID
+
+**Query Parameters:**
+- `messages_limit` (optional) - Max messages to include (default: 50, max: 200)
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "id": "conv-uuid",
+  "brand_id": "brand-uuid",
+  "user_id": "user-uuid",
+  "platform": "facebook",
+  "platform_thread_id": "FB_THREAD_123",
+  "customer_platform_id": "FB_USER_456",
+  "customer_name": "ສົມຈິດ ວິໄລພັນ",
+  "customer_profile_photo": "https://...",
+  "state": "interested",
+  "last_intent": "product_inquiry",
+  "current_product": "product-uuid",
+  "order_id": null,
+  "context": {
+    "products_discussed": ["product-uuid-1", "product-uuid-2"],
+    "quantity": 2,
+    "preferred_color": "blue"
+  },
+  "customer_phone": "+8562098765432",
+  "customer_address": "ບ້ານດົງໂດກ",
+  "message_count": 12,
+  "last_message_at": "2025-12-04T10:30:00Z",
+  "first_response_at": "2025-12-04T09:00:05Z",
+  "detected_language": "lo",
+  "converted_to_order": false,
+  "created_at": "2025-12-04T09:00:00Z",
+  "updated_at": "2025-12-04T10:30:00Z",
+  "brand": {
+    "id": "brand-uuid",
+    "name": "My Coffee Shop"
+  },
+  "messages": [
+    {
+      "id": "msg-uuid-1",
+      "conversation_id": "conv-uuid",
+      "sender": "customer",
+      "type": "text",
+      "content": "ສະບາຍດີ ສົນໃຈກາເຟລາຄາເທົ່າໃດ?",
+      "detected_intent": "price_inquiry",
+      "intent_confidence": 0.95,
+      "detected_language": "lo",
+      "sentiment_score": 0.6,
+      "created_at": "2025-12-04T09:00:00Z"
+    },
+    {
+      "id": "msg-uuid-2",
+      "conversation_id": "conv-uuid",
+      "sender": "ai",
+      "type": "text",
+      "content": "ສະບາຍດີ! ກາເຟຂອງເຮົາລາຄາ 35,000 ກີບ ☕ ເຮັດຈາກເມັດກາເຟຄຸນນະພາບສູງ! ສົນໃຈສັ່ງບໍ?",
+      "delivery_status": "delivered",
+      "delivered_at": "2025-12-04T09:00:03Z",
+      "created_at": "2025-12-04T09:00:02Z"
+    }
+  ]
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/conversations/${conversationId}`, {
+  headers: { 'Authorization': `Bearer ${token}` }
+});
+const conversation = await response.json();
+console.log(`Customer: ${conversation.customer_name}`);
+console.log(`State: ${conversation.state}`);
+conversation.messages.forEach(msg => {
+  const sender = msg.sender === 'customer' ? '👤' : '🤖';
+  console.log(`${sender} ${msg.content}`);
+});
+```
+
+**Errors:**
+- `400` - Invalid conversation ID format
+- `401` - Unauthorized
+- `404` - Conversation not found or access denied
+
+---
+
+### Get Conversation Messages
+
+Get messages for a conversation with full pagination.
+
+**Endpoint:** `GET /conversations/:id/messages`
+
+**Parameters:**
+- `:id` - Conversation UUID
+
+**Query Parameters:**
+- `sender` (optional) - Filter by sender: "customer", "ai", "human"
+- `type` (optional) - Filter by type: "text", "image", "product", "payment"
+- `after` (optional) - Messages after timestamp (RFC3339)
+- `before` (optional) - Messages before timestamp (RFC3339)
+- `order` (optional) - Sort order: "asc" (oldest first, default), "desc" (newest first)
+- `page` (optional) - Page number (default: 1)
+- `limit` (optional) - Results per page (default: 50, max: 200)
+
+**Examples:**
+```bash
+# Get all messages for conversation
+GET /conversations/conv-uuid/messages
+
+# Get only customer messages
+GET /conversations/conv-uuid/messages?sender=customer
+
+# Get messages after specific time (for polling new messages)
+GET /conversations/conv-uuid/messages?after=2025-12-04T10:00:00Z
+
+# Get newest messages first
+GET /conversations/conv-uuid/messages?order=desc&limit=10
+```
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "id": "msg-uuid-1",
+      "conversation_id": "conv-uuid",
+      "sender": "customer",
+      "type": "text",
+      "content": "ສະບາຍດີ ສົນໃຈກາເຟລາຄາເທົ່າໃດ?",
+      "platform_message_id": "FB_MSG_789",
+      "detected_intent": "price_inquiry",
+      "intent_confidence": 0.95,
+      "extracted_entities": {
+        "products": [{"product_id": "prod-uuid", "name": "Coffee", "confidence": 0.9}]
+      },
+      "detected_language": "lo",
+      "sentiment_score": 0.6,
+      "delivery_status": null,
+      "created_at": "2025-12-04T09:00:00Z"
+    },
+    {
+      "id": "msg-uuid-2",
+      "conversation_id": "conv-uuid",
+      "sender": "ai",
+      "type": "text",
+      "content": "ສະບາຍດີ! ກາເຟຂອງເຮົາລາຄາ 35,000 ກີບ ☕",
+      "platform_message_id": "FB_MSG_790",
+      "delivery_status": "delivered",
+      "delivered_at": "2025-12-04T09:00:03Z",
+      "ai_model": "gemini-2.5-flash",
+      "ai_latency_ms": 450,
+      "created_at": "2025-12-04T09:00:02Z"
+    }
+  ],
+  "count": 12
+}
+```
+
+**Message Fields:**
+| Field | Description |
+|-------|-------------|
+| `sender` | Who sent: "customer", "ai", "human" |
+| `type` | Message type: "text", "image", "product", "payment", "quick_reply" |
+| `detected_intent` | AI-detected customer intent |
+| `intent_confidence` | Confidence score (0-1) |
+| `extracted_entities` | Products, quantities, phone, address extracted |
+| `detected_language` | Detected language code |
+| `sentiment_score` | Sentiment (-1 to 1) |
+| `delivery_status` | For AI/human messages: "sent", "delivered", "read", "failed" |
+
+**Errors:**
+- `400` - Invalid conversation ID format
+- `401` - Unauthorized
+- `404` - Conversation not found or access denied
+
+---
+
+### Update Conversation
+
+Update conversation details (state, customer info).
+
+**Endpoint:** `PATCH /conversations/:id`
+
+**Parameters:**
+- `:id` - Conversation UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "state": "collecting_info",
+  "customer_name": "ສົມຈິດ ວິໄລພັນ",
+  "customer_phone": "+8562098765432",
+  "customer_address": "ບ້ານດົງໂດກ, ນະຄອນຫຼວງວຽງຈັນ"
+}
+```
+
+**All fields are optional** - only include fields to update.
+
+**Valid State Values:**
+- `new` - Just started
+- `browsing` - Looking at products
+- `inquiry` - Asking questions
+- `interested` - Shows interest
+- `collecting_info` - Getting address/phone
+- `order_created` - Order created
+- `payment_sent` - Payment link sent
+- `paid` - Payment confirmed
+- `delivering` - Being delivered
+- `completed` - Delivered successfully
+- `cancelled` - Customer cancelled
+- `abandoned` - No response 24h+
+
+**Response:** `200 OK`
+```json
+{
+  "id": "conv-uuid",
+  "state": "collecting_info",
+  "customer_name": "ສົມຈິດ ວິໄລພັນ",
+  "customer_phone": "+8562098765432",
+  "customer_address": "ບ້ານດົງໂດກ, ນະຄອນຫຼວງວຽງຈັນ",
+  ...
+}
+```
+
+**Frontend access:**
+```javascript
+const response = await fetch(`/api/v1/conversations/${conversationId}`, {
+  method: 'PATCH',
+  headers: {
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    state: 'collecting_info',
+    customer_phone: '+8562098765432'
+  })
+});
+const conversation = await response.json();
+```
+
+**Errors:**
+- `400` - Invalid request body or state value
+- `401` - Unauthorized
+- `404` - Conversation not found or access denied
+- `500` - Failed to update conversation
+
+---
+
+### Close Conversation
+
+Mark a conversation as completed.
+
+**Endpoint:** `POST /conversations/:id/close`
+
+**Parameters:**
+- `:id` - Conversation UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "message": "Conversation closed successfully",
+  "conversation": {
+    "id": "conv-uuid",
+    "state": "completed",
+    ...
+  }
+}
+```
+
+**Errors:**
+- `400` - Invalid conversation ID
+- `401` - Unauthorized
+- `404` - Conversation not found or access denied
+- `500` - Failed to close conversation
+
+---
+
+### Get Conversation Statistics
+
+Get conversation statistics for a brand.
+
+**Endpoint:** `GET /brands/:id/conversations/stats`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "total_conversations": 450,
+  "active_conversations": 25,
+  "today_conversations": 15,
+  "converted_to_order": 120,
+  "conversion_rate": 26.67,
+  "total_messages": 2500,
+  "state_distribution": {
+    "new": 50,
+    "browsing": 80,
+    "interested": 100,
+    "order_created": 60,
+    "completed": 120,
+    "cancelled": 20,
+    "abandoned": 20
+  },
+  "platform_distribution": {
+    "facebook": 380,
+    "messenger": 50,
+    "tiktok": 20
+  },
+  "language_distribution": {
+    "lo": 250,
+    "th": 120,
+    "en": 80
+  },
+  "generated_at": "2025-12-04T14:00:00Z"
+}
+```
+
+**Metrics Explained:**
+| Metric | Description |
+|--------|-------------|
+| `total_conversations` | All-time conversation count |
+| `active_conversations` | Conversations with message in last 24h |
+| `today_conversations` | Conversations started today |
+| `converted_to_order` | Conversations that resulted in orders |
+| `conversion_rate` | % of conversations that converted |
+| `state_distribution` | Conversations by current state |
+| `platform_distribution` | Conversations by platform |
+| `language_distribution` | Conversations by detected language |
+
+**Frontend access:**
+```javascript
+const response = await fetch('/api/v1/brands/current/conversations/stats', {
+  headers: { 'Authorization': `Bearer ${token}` }
+});
+const stats = await response.json();
+console.log(`Conversion rate: ${stats.conversion_rate.toFixed(2)}%`);
+console.log(`Active: ${stats.active_conversations}`);
+```
+
+**Errors:**
+- `401` - Unauthorized
+- `404` - Brand not found or access denied
+- `500` - Failed to fetch statistics
 
 ---
 
@@ -5525,6 +6024,48 @@ const createPost = async (postData) => {
 
 ## 📝 Changelog
 
+### 💬 Version 2.10.0 - Conversation Management API
+
+**🎯 NEW FEATURE: Full Conversation Management Endpoints**
+
+Now you can access and manage AI chatbot conversations via API! Previously, conversations were only accessible through analytics, but now you have full CRUD access.
+
+**New Endpoints:**
+- `GET /brands/:id/conversations` - List all conversations with filtering
+- `GET /brands/:id/conversations/stats` - Conversation statistics
+- `GET /conversations/:id` - Get conversation with messages
+- `GET /conversations/:id/messages` - Get messages (paginated)
+- `PATCH /conversations/:id` - Update conversation
+- `POST /conversations/:id/close` - Close conversation
+
+**Features:**
+- 📋 **List & Filter** - Filter by state, platform, language, customer search
+- 📜 **Message History** - Full conversation with AI analysis
+- 🔍 **AI Insights** - Intent detection, sentiment, extracted entities
+- ✏️ **Manual Updates** - Edit customer info, change state
+- 📊 **Statistics** - Conversion rates, language & platform distribution
+- ⏰ **Active Filter** - Find conversations with recent activity
+
+**Filter Examples:**
+```bash
+# Active Facebook conversations in Lao
+GET /brands/current/conversations?platform=facebook&language=lo&active=true
+
+# Conversations that converted to orders
+GET /brands/current/conversations?converted=true
+
+# Search by customer name
+GET /brands/current/conversations?search=ສົມຈິດ
+```
+
+**Use Cases:**
+- Customer support dashboard
+- Manual intervention in chatbot conversations
+- Analytics and reporting
+- Export conversation data
+
+---
+
 ### 🔔 Version 2.9.0 - Push Notifications (Phase 5 - Partial)
 
 **🎯 NEW FEATURE: Push Notification System for Flutter Mobile Apps**
@@ -5911,6 +6452,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-04  
-**Version:** 2.9.0 - Push Notifications  
+**Version:** 2.10.0 - Conversation Management  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Push Notifications! 🔔 FCM integration for Flutter apps, notification inbox, preferences, quiet hours & more! 📱
+**NEW:** Conversation Management API! 💬 List, view, filter conversations & messages. Full chatbot conversation access! 📱

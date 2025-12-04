@@ -81,6 +81,9 @@ func Migrate() error {
 		&models.PaymentTx{},
 		&models.Conversation{},
 		&models.ConversationMessage{},
+		&models.Order{},
+		&models.OrderItem{},
+		&models.OrderStatusHistory{},
 	)
 
 	if err != nil {
@@ -156,6 +159,42 @@ func Migrate() error {
 		ON conversation_messages(conversation_id, created_at)
 	`).Error; err != nil {
 		log.Printf("⚠️ Warning: Could not create messages conversation index: %v", err)
+	}
+
+	// Indexes for Orders (e-commerce)
+	log.Println("🔄 Creating indexes for orders...")
+
+	// Index for orders by brand
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_orders_brand 
+		ON orders(brand_id, created_at DESC)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create orders brand index: %v", err)
+	}
+
+	// Index for orders by status
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_orders_status 
+		ON orders(brand_id, status)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create orders status index: %v", err)
+	}
+
+	// Index for orders by conversation (chatbot orders)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_orders_conversation 
+		ON orders(conversation_id)
+		WHERE conversation_id IS NOT NULL
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create orders conversation index: %v", err)
+	}
+
+	// Index for order items
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_order_items_order 
+		ON order_items(order_id)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create order items index: %v", err)
 	}
 
 	log.Println("✅ Database migrations and indexes completed")

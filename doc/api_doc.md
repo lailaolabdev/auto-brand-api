@@ -18,10 +18,11 @@
 6. [Posts](#posts)
 7. [Content Plans (AI Marketing Consultant)](#content-plans)
 8. [Social Connections](#social-connections)
-9. [AI Chatbot & Webhooks](#ai-chatbot--webhooks) ⭐ **NEW**
-10. [Payments](#payments)
-11. [Error Codes](#error-codes)
-12. [Rate Limiting](#rate-limiting)
+9. [AI Chatbot & Webhooks](#ai-chatbot--webhooks)
+10. [Orders (E-Commerce)](#orders-e-commerce) ⭐ **NEW**
+11. [Payments](#payments)
+12. [Error Codes](#error-codes)
+13. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -3290,12 +3291,414 @@ messages.forEach(msg => {
 
 ---
 
-### Limitations (Phase 1)
+### Scalability: Redis Message Queue
 
-- ⚠️ Order creation is manual (Phase 2)
-- ⚠️ Payment links not automated (Phase 2)
-- ⚠️ Delivery tracking not integrated (Phase 2)
-- ⚠️ TikTok/Instagram webhooks coming soon
+The webhook system uses **Redis Message Queue** for handling millions of messages:
+
+```
+┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
+│  Facebook   │────>│   Webhook   │────>│  Redis      │────>│   Worker    │
+│  Webhook    │     │   Handler   │     │  Queue      │     │  (3 threads)│
+└─────────────┘     └─────────────┘     └─────────────┘     └─────────────┘
+                          │                    │                    │
+                    Return 200 OK         Enqueue              Process
+                    immediately           message              message
+                    (< 100ms)             (< 10ms)            (async)
+```
+
+**Benefits:**
+- ✅ **No Timeouts** - Returns 200 OK immediately
+- ✅ **Handles Millions** - Queue can buffer millions of messages
+- ✅ **Retry Logic** - Failed messages automatically retried (3 attempts)
+- ✅ **Dead Letter Queue** - Failed messages stored for analysis
+- ✅ **Scalable Workers** - Multiple worker goroutines process in parallel
+
+**Queue Stats Endpoint:**
+```bash
+GET /api/v1/webhooks/stats
+
+Response:
+{
+  "queue_length": 150,
+  "dead_letter_length": 2,
+  "delayed_length": 5,
+  "timestamp": "2025-12-04T10:00:00Z"
+}
+```
+
+---
+
+## Orders (E-Commerce)
+
+### 🛒 Order Management System
+
+Orders can be created automatically by the AI chatbot or manually via API. The system supports the full order lifecycle from creation to delivery.
+
+**Order Sources:**
+- 🤖 **AI Chatbot** - Auto-created when customer confirms order via chat
+- 📱 **API** - Created manually through the API
+- 🌐 **Website** - Future integration
+
+**Order States:**
+```
+pending → confirmed → payment_pending → paid → preparing → ready_for_pickup → in_delivery → delivered
+                                    ↓                                              ↓
+                              cancelled                                        failed
+```
+
+---
+
+### List Orders
+
+Get all orders for a brand.
+
+**Endpoint:** `GET /brands/:id/orders`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Query Parameters:**
+- `status` (optional) - Filter by status
+- `platform` (optional) - Filter by platform (facebook, api, etc.)
+- `limit` (optional) - Max results (default: 50)
+- `offset` (optional) - Pagination offset
+
+**Examples:**
+```bash
+# Get all orders
+GET /brands/current/orders
+
+# Get only pending orders
+GET /brands/current/orders?status=pending
+
+# Get orders from Facebook chatbot
+GET /brands/current/orders?platform=facebook
+```
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "id": "order-uuid",
+      "order_number": "ORD-20251204-a1b2c",
+      "brand_id": "brand-uuid",
+      "customer_name": "John Doe",
+      "customer_phone": "+8562099999999",
+      "customer_address": "123 Main St, Vientiane",
+      "platform": "facebook",
+      "status": "pending",
+      "payment_method": "cod",
+      "subtotal": 70000,
+      "delivery_fee": 15000,
+      "total": 85000,
+      "currency": "LAK",
+      "items": [
+        {
+          "id": "item-uuid",
+          "product_name": "Caramel Latte",
+          "quantity": 2,
+          "unit_price": 35000,
+          "total_price": 70000
+        }
+      ],
+      "created_at": "2025-12-04T10:00:00Z"
+    }
+  ],
+  "count": 15
+}
+```
+
+---
+
+### Get Order Statistics
+
+Get order statistics for a brand.
+
+**Endpoint:** `GET /brands/:id/orders/stats`
+
+**Response:** `200 OK`
+```json
+{
+  "total_orders": 150,
+  "pending_orders": 12,
+  "completed_orders": 120,
+  "cancelled_orders": 18,
+  "total_revenue": 12500000,
+  "today_orders": 8,
+  "today_revenue": 680000
+}
+```
+
+---
+
+### Create Order
+
+Create a new order manually.
+
+**Endpoint:** `POST /orders`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "brand_id": "brand-uuid",
+  "customer_name": "John Doe",
+  "customer_phone": "+8562099999999",
+  "customer_address": "123 Main St, Vientiane",
+  "platform": "api",
+  "payment_method": "cod",
+  "delivery_fee": 15000,
+  "currency": "LAK",
+  "items": [
+    {
+      "product_id": "product-uuid",
+      "product_name": "Caramel Latte",
+      "quantity": 2,
+      "unit_price": 35000
+    }
+  ],
+  "notes": "Extra sugar please"
+}
+```
+
+**Response:** `201 Created`
+```json
+{
+  "id": "order-uuid",
+  "order_number": "ORD-20251204-a1b2c",
+  "status": "pending",
+  "total": 85000,
+  "currency": "LAK",
+  "items": [...],
+  "created_at": "2025-12-04T10:00:00Z"
+}
+```
+
+---
+
+### Get Order
+
+Get details of a specific order.
+
+**Endpoint:** `GET /orders/:order_id`
+
+**Response:** `200 OK`
+```json
+{
+  "id": "order-uuid",
+  "order_number": "ORD-20251204-a1b2c",
+  "brand_id": "brand-uuid",
+  "conversation_id": "conv-uuid",
+  "customer_name": "John Doe",
+  "customer_phone": "+8562099999999",
+  "customer_address": "123 Main St, Vientiane",
+  "platform": "facebook",
+  "status": "paid",
+  "payment_method": "bcel_onepay",
+  "subtotal": 70000,
+  "delivery_fee": 15000,
+  "discount": 0,
+  "tax": 0,
+  "total": 85000,
+  "currency": "LAK",
+  "payment_reference": "BCEL123456",
+  "paid_at": "2025-12-04T10:15:00Z",
+  "delivery_provider": "lalamove",
+  "delivery_tracking_id": "LAL123456",
+  "estimated_delivery": "2025-12-04T11:00:00Z",
+  "items": [...],
+  "status_history": [
+    {
+      "from_status": "",
+      "to_status": "pending",
+      "changed_by": "system",
+      "created_at": "2025-12-04T10:00:00Z"
+    },
+    {
+      "from_status": "pending",
+      "to_status": "paid",
+      "changed_by": "system",
+      "notes": "Payment confirmed via BCEL OnePay",
+      "created_at": "2025-12-04T10:15:00Z"
+    }
+  ],
+  "created_at": "2025-12-04T10:00:00Z"
+}
+```
+
+---
+
+### Update Order
+
+Update order details.
+
+**Endpoint:** `PUT /orders/:order_id`
+
+**Request:**
+```json
+{
+  "customer_address": "456 New Address, Vientiane",
+  "delivery_fee": 20000,
+  "notes": "Updated notes"
+}
+```
+
+**Response:** `200 OK` - Returns updated order
+
+**Note:** Cannot update delivered or cancelled orders.
+
+---
+
+### Update Order Status
+
+Change order status (with validation).
+
+**Endpoint:** `PATCH /orders/:order_id/status`
+
+**Request:**
+```json
+{
+  "status": "paid",
+  "notes": "Payment confirmed via BCEL OnePay"
+}
+```
+
+**Valid Status Transitions:**
+```
+pending → confirmed, payment_pending, cancelled
+confirmed → payment_pending, paid, cancelled
+payment_pending → paid, cancelled
+paid → preparing, refunded
+preparing → ready_for_pickup, in_delivery
+ready_for_pickup → in_delivery
+in_delivery → delivered, failed
+failed → in_delivery, cancelled, refunded
+```
+
+**Response:** `200 OK`
+```json
+{
+  "id": "order-uuid",
+  "status": "paid",
+  "paid_at": "2025-12-04T10:15:00Z",
+  ...
+}
+```
+
+**Errors:**
+- `400` - Invalid status transition
+
+---
+
+### Cancel Order
+
+Cancel an order.
+
+**Endpoint:** `POST /orders/:order_id/cancel`
+
+**Request:**
+```json
+{
+  "reason": "Customer requested cancellation"
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "id": "order-uuid",
+  "status": "cancelled",
+  "cancel_reason": "Customer requested cancellation",
+  "cancelled_by": "admin",
+  "cancelled_at": "2025-12-04T10:30:00Z"
+}
+```
+
+**Note:** Can only cancel pending, confirmed, or payment_pending orders.
+
+---
+
+### Delete Order
+
+Delete an order (only pending or cancelled).
+
+**Endpoint:** `DELETE /orders/:order_id`
+
+**Response:** `204 No Content`
+
+**Note:** Can only delete pending or cancelled orders.
+
+---
+
+### Order Status Values
+
+| Status | Description |
+|--------|-------------|
+| `pending` | Order created, awaiting confirmation |
+| `confirmed` | Order confirmed by customer |
+| `payment_pending` | Awaiting payment |
+| `paid` | Payment received |
+| `preparing` | Being prepared |
+| `ready_for_pickup` | Ready for delivery pickup |
+| `in_delivery` | Out for delivery |
+| `delivered` | Successfully delivered |
+| `cancelled` | Cancelled by customer or admin |
+| `refunded` | Payment refunded |
+| `failed` | Delivery failed |
+
+---
+
+### Payment Methods
+
+| Method | Description |
+|--------|-------------|
+| `cod` | Cash on Delivery |
+| `bcel_onepay` | BCEL OnePay (Laos) |
+| `promptpay` | PromptPay (Thailand) |
+| `bank_transfer` | Bank transfer |
+| `qr` | Generic QR payment |
+| `pending` | Not yet selected |
+
+---
+
+### AI Chatbot Order Flow
+
+When a customer orders via AI chatbot:
+
+```
+1. Customer: "ສັ່ງ 2 ແກ້ວ" (Order 2 cups)
+   AI: Detects order intent
+   
+2. AI: "ກະລຸນາສົ່ງທີ່ຢູ່ ແລະ ເບີໂທ"
+   (Please send address and phone)
+   
+3. Customer: "ບ້ານດົງໂດກ 020xxxxxxxx"
+   AI: Extracts address and phone
+   
+4. AI creates order automatically:
+   {
+     "conversation_id": "conv-uuid",
+     "customer_phone": "020xxxxxxxx",
+     "customer_address": "ບ້ານດົງໂດກ",
+     "platform": "facebook",
+     "status": "pending",
+     "items": [...]
+   }
+   
+5. AI: "ສັ່ງແລ້ວ! ລວມ 85,000 ກີບ
+        ຈ່າຍເງິນຜ່ານ BCEL OnePay: [link]"
+```
 
 ---
 
@@ -3760,6 +4163,53 @@ const createPost = async (postData) => {
 
 ## 📝 Changelog
 
+### 🛒 Version 2.6.0 - E-Commerce Orders (Phase 2)
+
+**🎯 MAJOR UPDATE: Order System + Redis Queue for Millions of Messages!**
+
+**Order Management:**
+- 📦 **Order Model** - Complete order lifecycle management
+- 🛍️ **Order Items** - Line items with product snapshots
+- 📜 **Status History** - Full audit trail of status changes
+- 💰 **Pricing** - Subtotal, delivery, tax, discount, total
+- 🌍 **Multi-currency** - LAK, THB, USD support
+
+**Scalability (Redis Message Queue):**
+- ⚡ **Redis Queue** - Handle millions of webhooks
+- 🔄 **Async Processing** - Non-blocking webhook handling
+- ♻️ **Auto Retry** - Failed messages retried 3 times
+- 💀 **Dead Letter Queue** - Failed messages stored for analysis
+- 📊 **Queue Stats** - Monitor queue health
+
+**AI Chatbot Integration:**
+- 🤖 **Auto Order Creation** - Orders created from chat conversations
+- 📍 **Address Extraction** - AI extracts customer info
+- 📱 **Phone Extraction** - AI extracts phone numbers
+- 🔄 **State Machine** - Conversation flows through order states
+
+**New Endpoints:**
+- `GET /brands/:id/orders` - List orders for brand
+- `GET /brands/:id/orders/stats` - Order statistics
+- `POST /orders` - Create order manually
+- `GET /orders/:id` - Get order details
+- `PUT /orders/:id` - Update order
+- `PATCH /orders/:id/status` - Update status
+- `POST /orders/:id/cancel` - Cancel order
+- `DELETE /orders/:id` - Delete order
+- `GET /webhooks/stats` - Queue statistics
+
+**New Database Tables:**
+- `orders` - Customer orders
+- `order_items` - Items in orders
+- `order_status_history` - Status change audit
+
+**Architecture:**
+```
+Webhook → Enqueue (< 100ms) → Redis → Worker (3 threads) → Process
+```
+
+---
+
 ### 🤖 Version 2.5.0 - AI Chatbot (Phase 1)
 
 **🎯 NEW FEATURE: AI Sales Assistant Chatbot**
@@ -3975,6 +4425,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-04  
-**Version:** 2.5.0 - AI Chatbot (Phase 1)  
+**Version:** 2.6.0 - E-Commerce Orders (Phase 2)  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** AI Chatbot for Facebook! Auto-reply to comments/messages in Lao, Thai, English 🤖💬🌐
+**NEW:** Order System + Redis Queue for millions of webhooks! Auto-create orders from AI chat 🛒📦⚡

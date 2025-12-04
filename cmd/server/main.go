@@ -85,6 +85,10 @@ func main() {
 		log.Println("⚠️ Conversation AI service not initialized (AI service unavailable)")
 	}
 
+	// Initialize Webhook Queue Service (Redis-based for scalability)
+	webhookQueueService := services.NewWebhookQueueService()
+	log.Println("✅ Webhook queue service initialized (Redis)")
+
 	// Initialize cron scheduler
 	scheduler := jobs.NewScheduler()
 
@@ -177,8 +181,21 @@ func main() {
 		AllowHeaders: "Origin, Content-Type, Accept, Authorization",
 	}))
 
+	// Initialize and start Webhook Worker (processes messages from Redis queue)
+	// This worker can handle millions of messages
+	webhookWorker := jobs.NewWebhookWorker(
+		webhookQueueService,
+		facebookService,
+		conversationAIService,
+		cfg.JWTSecret, // encryption key for tokens
+		3,             // number of worker goroutines
+	)
+	webhookWorker.Start()
+	defer webhookWorker.Stop()
+	log.Println("✅ Webhook worker started (3 goroutines)")
+
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, conversationAIService)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, webhookQueueService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -203,7 +220,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, conversationAIService *services.ConversationAIService) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, webhookQueueService *services.WebhookQueueService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -243,13 +260,15 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Content plan handler (AI-powered content strategy) - uses strategyService from main()
 	contentPlanHandler := handlers.NewContentPlanHandler(strategyService)
 
-	// Webhook handler (Facebook, TikTok, etc.)
+	// Webhook handler (Facebook, TikTok, etc.) - uses Redis queue for scalability
 	webhookHandler := handlers.NewWebhookHandler(
 		facebookService,
-		conversationAIService,
 		cfg.Facebook.WebhookVerifyToken,
-		cfg.JWTSecret, // Use JWT secret as encryption key (same as social_handler)
+		webhookQueueService,
 	)
+
+	// Order handler (e-commerce orders from chatbot)
+	orderHandler := handlers.NewOrderHandler()
 
 	// Auth middleware
 	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
@@ -313,6 +332,19 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Payment endpoints
 	brands.Post("/:id/checkout", paymentHandler.CreateCheckout)
 	brands.Get("/:id/subscription", paymentHandler.GetSubscriptionStatus)
+
+	// Order endpoints (e-commerce from AI chatbot)
+	brands.Get("/:id/orders", orderHandler.ListOrders)          // List orders for brand
+	brands.Get("/:id/orders/stats", orderHandler.GetOrderStats) // Get order statistics
+
+	// Order management endpoints (access by order_id)
+	orders := v1.Group("/orders", authMiddleware)
+	orders.Post("/", orderHandler.CreateOrder)                        // Create order manually
+	orders.Get("/:order_id", orderHandler.GetOrder)                   // Get order details
+	orders.Put("/:order_id", orderHandler.UpdateOrder)                // Update order
+	orders.Patch("/:order_id/status", orderHandler.UpdateOrderStatus) // Update order status
+	orders.Post("/:order_id/cancel", orderHandler.CancelOrder)        // Cancel order
+	orders.Delete("/:order_id", orderHandler.DeleteOrder)             // Delete order
 
 	// Post endpoints
 	posts := v1.Group("/posts", authMiddleware)

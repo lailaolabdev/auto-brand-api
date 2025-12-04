@@ -18,6 +18,7 @@ import (
 	"github.com/digital-artisan/auto-brand-api/internal/models"
 	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 )
 
 // SocialHandler handles social media connection operations
@@ -47,6 +48,15 @@ func NewSocialHandler(
 		tiktokConfig:    tiktokConfig,
 		mobileAppScheme: mobileAppScheme,
 	}
+}
+
+// SDKConnectRequest is the request body for SDK-based connections
+type SDKConnectRequest struct {
+	AccessToken       string `json:"access_token"`        // Required: SDK-obtained token
+	PageID            string `json:"page_id"`             // Optional: Facebook Page ID
+	PageAccessToken   string `json:"page_access_token"`   // Optional: Facebook Page token
+	ProviderAccountID string `json:"provider_account_id"` // Optional: Account ID from SDK
+	AccountName       string `json:"account_name"`        // Optional: Display name from SDK
 }
 
 // GetConnectURL initiates OAuth flow for a social platform
@@ -105,7 +115,6 @@ func (h *SocialHandler) GetConnectURL(c *fiber.Ctx) error {
 
 	switch platform {
 	case "facebook", "instagram":
-		// Instagram uses Facebook's OAuth (Instagram Business accounts are connected via Facebook)
 		if !h.facebookService.IsConfigured() {
 			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
 				"error":   "Facebook OAuth not configured",
@@ -146,8 +155,274 @@ func (h *SocialHandler) GetConnectURL(c *fiber.Ctx) error {
 	})
 }
 
+// ConnectWithSDK connects a social account using SDK-obtained access token
+// This is the RECOMMENDED method for mobile apps using native Facebook/TikTok SDKs
+func (h *SocialHandler) ConnectWithSDK(c *fiber.Ctx) error {
+	log.Printf("🔵 [SOCIAL] ConnectWithSDK - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	platform := c.Params("platform")
+
+	// Resolve brand ID
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	// Verify brand ownership
+	_, err = ValidateBrandOwnership(brandUUID, userID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	var req SDKConnectRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	if req.AccessToken == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   "access_token is required",
+			"message": "Please provide the access token obtained from the native SDK",
+		})
+	}
+
+	ctx := context.Background()
+	var connection *models.SocialConnection
+
+	switch platform {
+	case "facebook", "instagram":
+		connection, err = h.connectFacebookWithSDK(ctx, brandUUID, &req)
+	case "tiktok":
+		connection, err = h.connectTikTokWithSDK(ctx, brandUUID, &req)
+	default:
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":               fmt.Sprintf("Unsupported platform: %s", platform),
+			"supported_platforms": []string{"facebook", "instagram", "tiktok"},
+		})
+	}
+
+	if err != nil {
+		log.Printf("🔴 [SOCIAL] SDK connect failed: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": err.Error(),
+		})
+	}
+
+	log.Printf("✅ [SOCIAL] SDK connection successful: %s (%s)", connection.AccountName, connection.Platform)
+
+	return c.Status(fiber.StatusCreated).JSON(connection)
+}
+
+// connectFacebookWithSDK handles Facebook SDK token connection
+func (h *SocialHandler) connectFacebookWithSDK(ctx context.Context, brandID uuid.UUID, req *SDKConnectRequest) (*models.SocialConnection, error) {
+	// 1. Validate the token with Facebook
+	debugResp, err := h.facebookService.DebugToken(ctx, req.AccessToken)
+	if err != nil {
+		return nil, fmt.Errorf("failed to validate token: %w", err)
+	}
+
+	if !debugResp.Data.IsValid {
+		return nil, fmt.Errorf("invalid or expired access token")
+	}
+
+	log.Printf("✅ [SOCIAL] Facebook token validated: user_id=%s, scopes=%v", debugResp.Data.UserID, debugResp.Data.Scopes)
+
+	// 2. Get long-lived token if this is a short-lived token
+	longLivedToken, err := h.facebookService.GetLongLivedToken(ctx, req.AccessToken)
+	if err != nil {
+		log.Printf("⚠️ [SOCIAL] Could not get long-lived token, using provided token: %v", err)
+		longLivedToken = &services.FacebookTokenResponse{
+			AccessToken: req.AccessToken,
+			ExpiresIn:   3600,
+		}
+	}
+
+	// 3. Determine what to connect: Page or User
+	var accountID, accountName, tokenToStore string
+
+	if req.PageID != "" {
+		// Connecting a specific Facebook Page
+		if req.PageAccessToken != "" {
+			tokenToStore = req.PageAccessToken
+			accountID = req.PageID
+			accountName = req.AccountName
+			if accountName == "" {
+				accountName = "Facebook Page"
+			}
+		} else {
+			// Get page access token from user token
+			pagesResp, err := h.facebookService.GetUserPages(ctx, longLivedToken.AccessToken)
+			if err != nil {
+				return nil, fmt.Errorf("failed to get pages: %w", err)
+			}
+
+			var page *services.FacebookPageInfo
+			for i := range pagesResp.Data {
+				if pagesResp.Data[i].ID == req.PageID {
+					page = &pagesResp.Data[i]
+					break
+				}
+			}
+
+			if page == nil {
+				return nil, fmt.Errorf("page %s not found or not accessible", req.PageID)
+			}
+
+			tokenToStore = page.AccessToken
+			accountID = page.ID
+			accountName = page.Name
+		}
+	} else {
+		// Get all pages
+		pagesResp, err := h.facebookService.GetUserPages(ctx, longLivedToken.AccessToken)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get pages: %w", err)
+		}
+
+		if len(pagesResp.Data) == 0 {
+			return nil, fmt.Errorf("no Facebook Pages found. Please create a Page or specify page_id")
+		}
+
+		if len(pagesResp.Data) > 1 {
+			pagesList := make([]map[string]interface{}, len(pagesResp.Data))
+			for i, p := range pagesResp.Data {
+				pagesList[i] = map[string]interface{}{
+					"id":       p.ID,
+					"name":     p.Name,
+					"category": p.Category,
+				}
+			}
+			return nil, fmt.Errorf("multiple pages found. Please specify page_id. Available pages: %v", pagesList)
+		}
+
+		page := pagesResp.Data[0]
+		tokenToStore = page.AccessToken
+		accountID = page.ID
+		accountName = page.Name
+	}
+
+	// 4. Encrypt the token
+	encryptedToken, err := h.encryptToken(tokenToStore)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encrypt token: %w", err)
+	}
+
+	// 5. Calculate expiry
+	var tokenExpiry *time.Time
+	if longLivedToken.ExpiresIn > 0 {
+		expiry := time.Now().Add(time.Duration(longLivedToken.ExpiresIn) * time.Second)
+		tokenExpiry = &expiry
+	}
+
+	// 6. Create or update connection
+	db := database.GetDB()
+	var connection models.SocialConnection
+
+	result := db.Where("brand_id = ? AND platform = ? AND provider_account_id = ?",
+		brandID, "facebook", accountID).First(&connection)
+
+	if result.Error != nil {
+		connection = models.SocialConnection{
+			BrandID:           brandID,
+			Platform:          "facebook",
+			ProviderAccountID: accountID,
+			AccountName:       accountName,
+			EncryptedToken:    encryptedToken,
+			TokenExpiry:       tokenExpiry,
+		}
+		if err := db.Create(&connection).Error; err != nil {
+			return nil, fmt.Errorf("failed to save connection: %w", err)
+		}
+		log.Printf("✅ [SOCIAL] Created new Facebook SDK connection: %s", accountName)
+	} else {
+		connection.EncryptedToken = encryptedToken
+		connection.TokenExpiry = tokenExpiry
+		connection.AccountName = accountName
+		if err := db.Save(&connection).Error; err != nil {
+			return nil, fmt.Errorf("failed to update connection: %w", err)
+		}
+		log.Printf("✅ [SOCIAL] Updated Facebook SDK connection: %s", accountName)
+	}
+
+	return &connection, nil
+}
+
+// connectTikTokWithSDK handles TikTok SDK token connection
+func (h *SocialHandler) connectTikTokWithSDK(ctx context.Context, brandID uuid.UUID, req *SDKConnectRequest) (*models.SocialConnection, error) {
+	// 1. Validate token by getting user info
+	userInfo, err := h.tiktokService.GetUserInfo(ctx, req.AccessToken)
+	if err != nil {
+		return nil, fmt.Errorf("failed to validate token: %w", err)
+	}
+
+	log.Printf("✅ [SOCIAL] TikTok token validated: user=%s", userInfo.DisplayName)
+
+	accountID := userInfo.OpenID
+	if req.ProviderAccountID != "" {
+		accountID = req.ProviderAccountID
+	}
+
+	accountName := userInfo.DisplayName
+	if req.AccountName != "" {
+		accountName = req.AccountName
+	}
+
+	// 2. Encrypt the token
+	encryptedToken, err := h.encryptToken(req.AccessToken)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encrypt token: %w", err)
+	}
+
+	// 3. TikTok tokens expire in 24 hours
+	expiry := time.Now().Add(24 * time.Hour)
+	tokenExpiry := &expiry
+
+	// 4. Create or update connection
+	db := database.GetDB()
+	var connection models.SocialConnection
+
+	result := db.Where("brand_id = ? AND platform = ? AND provider_account_id = ?",
+		brandID, "tiktok", accountID).First(&connection)
+
+	if result.Error != nil {
+		connection = models.SocialConnection{
+			BrandID:           brandID,
+			Platform:          "tiktok",
+			ProviderAccountID: accountID,
+			AccountName:       accountName,
+			EncryptedToken:    encryptedToken,
+			TokenExpiry:       tokenExpiry,
+		}
+		if err := db.Create(&connection).Error; err != nil {
+			return nil, fmt.Errorf("failed to save connection: %w", err)
+		}
+		log.Printf("✅ [SOCIAL] Created new TikTok SDK connection: %s", accountName)
+	} else {
+		connection.EncryptedToken = encryptedToken
+		connection.TokenExpiry = tokenExpiry
+		connection.AccountName = accountName
+		if err := db.Save(&connection).Error; err != nil {
+			return nil, fmt.Errorf("failed to update connection: %w", err)
+		}
+		log.Printf("✅ [SOCIAL] Updated TikTok SDK connection: %s", accountName)
+	}
+
+	return &connection, nil
+}
+
 // HandleOAuthCallback handles OAuth callback from social platforms (public endpoint)
-// This is called by Facebook/TikTok after user authorizes
 func (h *SocialHandler) HandleOAuthCallback(c *fiber.Ctx) error {
 	platform := c.Params("platform")
 	code := c.Query("code")
@@ -157,7 +432,6 @@ func (h *SocialHandler) HandleOAuthCallback(c *fiber.Ctx) error {
 
 	log.Printf("🔵 [SOCIAL] OAuth callback received for %s", platform)
 
-	// Handle OAuth errors
 	if errorCode != "" {
 		log.Printf("🔴 [SOCIAL] OAuth error: %s - %s", errorCode, errorDesc)
 		return h.redirectToApp(c, "error", "", platform, fmt.Sprintf("OAuth error: %s", errorDesc))
@@ -198,20 +472,17 @@ func (h *SocialHandler) HandleOAuthCallback(c *fiber.Ctx) error {
 
 // handleFacebookCallback processes Facebook OAuth callback
 func (h *SocialHandler) handleFacebookCallback(ctx context.Context, code string, stateData *services.OAuthStateData) (*models.SocialConnection, error) {
-	// 1. Exchange code for access token
 	tokenResp, err := h.facebookService.ExchangeCodeForToken(ctx, code, h.facebookConfig.RedirectURI)
 	if err != nil {
 		return nil, fmt.Errorf("token exchange failed: %w", err)
 	}
 
-	// 2. Get long-lived token
 	longLivedToken, err := h.facebookService.GetLongLivedToken(ctx, tokenResp.AccessToken)
 	if err != nil {
 		log.Printf("⚠️ [SOCIAL] Could not get long-lived token, using short-lived: %v", err)
 		longLivedToken = tokenResp
 	}
 
-	// 3. Get user's pages
 	pagesResp, err := h.facebookService.GetUserPages(ctx, longLivedToken.AccessToken)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get pages: %w", err)
@@ -221,24 +492,19 @@ func (h *SocialHandler) handleFacebookCallback(ctx context.Context, code string,
 		return nil, fmt.Errorf("no Facebook Pages found. Please create a Page first.")
 	}
 
-	// For now, use the first page. In production, you'd let the user select.
-	// If multiple pages, we should return them and let user select via /select-page endpoint
 	page := pagesResp.Data[0]
 
-	// 4. Encrypt the page access token
 	encryptedToken, err := h.encryptToken(page.AccessToken)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encrypt token: %w", err)
 	}
 
-	// 5. Calculate token expiry (page tokens from long-lived user tokens don't expire)
 	var tokenExpiry *time.Time
 	if longLivedToken.ExpiresIn > 0 {
 		expiry := time.Now().Add(time.Duration(longLivedToken.ExpiresIn) * time.Second)
 		tokenExpiry = &expiry
 	}
 
-	// 6. Create or update social connection
 	db := database.GetDB()
 	var connection models.SocialConnection
 
@@ -246,7 +512,6 @@ func (h *SocialHandler) handleFacebookCallback(ctx context.Context, code string,
 		stateData.BrandID, "facebook", page.ID).First(&connection)
 
 	if result.Error != nil {
-		// Create new connection
 		connection = models.SocialConnection{
 			BrandID:           stateData.BrandID,
 			Platform:          "facebook",
@@ -260,7 +525,6 @@ func (h *SocialHandler) handleFacebookCallback(ctx context.Context, code string,
 		}
 		log.Printf("✅ [SOCIAL] Created new Facebook connection for page: %s", page.Name)
 	} else {
-		// Update existing connection
 		connection.EncryptedToken = encryptedToken
 		connection.TokenExpiry = tokenExpiry
 		connection.AccountName = page.Name
@@ -275,13 +539,11 @@ func (h *SocialHandler) handleFacebookCallback(ctx context.Context, code string,
 
 // handleTikTokCallback processes TikTok OAuth callback
 func (h *SocialHandler) handleTikTokCallback(ctx context.Context, code string, stateData *services.OAuthStateData) (*models.SocialConnection, error) {
-	// 1. Exchange code for access token
 	tokenResp, err := h.tiktokService.ExchangeCodeForToken(ctx, code)
 	if err != nil {
 		return nil, fmt.Errorf("token exchange failed: %w", err)
 	}
 
-	// 2. Get user info
 	userInfo, err := h.tiktokService.GetUserInfo(ctx, tokenResp.AccessToken)
 	if err != nil {
 		log.Printf("⚠️ [SOCIAL] Could not get TikTok user info: %v", err)
@@ -291,20 +553,17 @@ func (h *SocialHandler) handleTikTokCallback(ctx context.Context, code string, s
 		}
 	}
 
-	// 3. Encrypt the access token
 	encryptedToken, err := h.encryptToken(tokenResp.AccessToken)
 	if err != nil {
 		return nil, fmt.Errorf("failed to encrypt token: %w", err)
 	}
 
-	// 4. Calculate token expiry
 	var tokenExpiry *time.Time
 	if tokenResp.ExpiresIn > 0 {
 		expiry := time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second)
 		tokenExpiry = &expiry
 	}
 
-	// 5. Create or update social connection
 	db := database.GetDB()
 	var connection models.SocialConnection
 
@@ -312,7 +571,6 @@ func (h *SocialHandler) handleTikTokCallback(ctx context.Context, code string, s
 		stateData.BrandID, "tiktok", tokenResp.OpenID).First(&connection)
 
 	if result.Error != nil {
-		// Create new connection
 		connection = models.SocialConnection{
 			BrandID:           stateData.BrandID,
 			Platform:          "tiktok",
@@ -326,7 +584,6 @@ func (h *SocialHandler) handleTikTokCallback(ctx context.Context, code string, s
 		}
 		log.Printf("✅ [SOCIAL] Created new TikTok connection for: %s", userInfo.DisplayName)
 	} else {
-		// Update existing connection
 		connection.EncryptedToken = encryptedToken
 		connection.TokenExpiry = tokenExpiry
 		connection.AccountName = userInfo.DisplayName
@@ -341,7 +598,6 @@ func (h *SocialHandler) handleTikTokCallback(ctx context.Context, code string, s
 
 // redirectToApp redirects the user back to the mobile app
 func (h *SocialHandler) redirectToApp(c *fiber.Ctx, status, connectionID, platform, errorMsg string) error {
-	// Build deep link URL
 	var redirectURL string
 
 	if status == "success" {
@@ -353,14 +609,10 @@ func (h *SocialHandler) redirectToApp(c *fiber.Ctx, status, connectionID, platfo
 	}
 
 	log.Printf("🔵 [SOCIAL] Redirecting to app: %s", redirectURL)
-
-	// For web/browser testing, show a page with the deep link
-	// The mobile app should handle the URL scheme
 	return c.Redirect(redirectURL, fiber.StatusTemporaryRedirect)
 }
 
 // HandleCallback handles OAuth callback from mobile app (protected endpoint)
-// This is for when the mobile app receives the callback and sends the code
 func (h *SocialHandler) HandleCallback(c *fiber.Ctx) error {
 	log.Printf("🔵 [SOCIAL] HandleCallback (mobile) - Request received")
 
@@ -393,7 +645,6 @@ func (h *SocialHandler) HandleCallback(c *fiber.Ctx) error {
 		})
 	}
 
-	// Validate OAuth state
 	stateData, err := services.ValidateOAuthState(req.State)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -401,7 +652,6 @@ func (h *SocialHandler) HandleCallback(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify user matches
 	if stateData.UserID != userID {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 			"error": "State token does not match current user",
@@ -430,8 +680,6 @@ func (h *SocialHandler) HandleCallback(c *fiber.Ctx) error {
 	}
 
 	log.Printf("✅ [SOCIAL] Connection created: %s", connection.ID)
-
-	// Return connection directly (REST standard)
 	return c.JSON(connection)
 }
 
@@ -446,7 +694,6 @@ func (h *SocialHandler) GetFacebookPages(c *fiber.Ctx) error {
 
 	brandIDParam := c.Params("id")
 
-	// Resolve brand ID
 	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -454,7 +701,6 @@ func (h *SocialHandler) GetFacebookPages(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify brand ownership
 	_, err = ValidateBrandOwnership(brandUUID, userID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -462,7 +708,6 @@ func (h *SocialHandler) GetFacebookPages(c *fiber.Ctx) error {
 		})
 	}
 
-	// Get temporary user access token from query (set during OAuth)
 	userAccessToken := c.Query("user_token")
 	if userAccessToken == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -479,7 +724,6 @@ func (h *SocialHandler) GetFacebookPages(c *fiber.Ctx) error {
 		})
 	}
 
-	// Return pages for selection
 	pages := make([]fiber.Map, len(pagesResp.Data))
 	for i, page := range pagesResp.Data {
 		pictureURL := ""
@@ -498,7 +742,7 @@ func (h *SocialHandler) GetFacebookPages(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"data":    pages,
 		"count":   len(pages),
-		"message": "Select a page to connect. Use POST /brands/:id/social/facebook/select-page with page_id",
+		"message": "Select a page to connect",
 	})
 }
 
@@ -513,7 +757,6 @@ func (h *SocialHandler) ListConnections(c *fiber.Ctx) error {
 
 	brandIDParam := c.Params("id")
 
-	// Resolve brand ID ("current" or UUID)
 	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -521,7 +764,6 @@ func (h *SocialHandler) ListConnections(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify brand ownership
 	_, err = ValidateBrandOwnership(brandUUID, userID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -529,7 +771,6 @@ func (h *SocialHandler) ListConnections(c *fiber.Ctx) error {
 		})
 	}
 
-	// Get connections
 	db := database.GetDB()
 	var connections []models.SocialConnection
 
@@ -539,7 +780,6 @@ func (h *SocialHandler) ListConnections(c *fiber.Ctx) error {
 		})
 	}
 
-	// Add status info to each connection
 	response := make([]fiber.Map, len(connections))
 	for i, conn := range connections {
 		status := "connected"
@@ -562,7 +802,6 @@ func (h *SocialHandler) ListConnections(c *fiber.Ctx) error {
 
 	log.Printf("✅ [SOCIAL] Found %d connections", len(connections))
 
-	// Return list with data/count format (REST standard for collections)
 	return c.JSON(fiber.Map{
 		"data":  response,
 		"count": len(response),
@@ -587,7 +826,6 @@ func (h *SocialHandler) DisconnectAccount(c *fiber.Ctx) error {
 		})
 	}
 
-	// Resolve brand ID
 	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -595,7 +833,6 @@ func (h *SocialHandler) DisconnectAccount(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify brand ownership
 	_, err = ValidateBrandOwnership(brandUUID, userID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -603,7 +840,6 @@ func (h *SocialHandler) DisconnectAccount(c *fiber.Ctx) error {
 		})
 	}
 
-	// Delete connection
 	db := database.GetDB()
 	result := db.Where("id = ? AND brand_id = ?", connectionID, brandUUID).Delete(&models.SocialConnection{})
 
@@ -620,8 +856,6 @@ func (h *SocialHandler) DisconnectAccount(c *fiber.Ctx) error {
 	}
 
 	log.Printf("✅ [SOCIAL] Disconnected account: %s", connectionID)
-
-	// Return 204 No Content (REST standard for successful deletion)
 	return c.SendStatus(fiber.StatusNoContent)
 }
 
@@ -637,7 +871,6 @@ func (h *SocialHandler) RefreshConnection(c *fiber.Ctx) error {
 	brandIDParam := c.Params("id")
 	connectionID := c.Params("connection_id")
 
-	// Resolve brand ID
 	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
@@ -645,7 +878,6 @@ func (h *SocialHandler) RefreshConnection(c *fiber.Ctx) error {
 		})
 	}
 
-	// Verify brand ownership
 	_, err = ValidateBrandOwnership(brandUUID, userID)
 	if err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -653,7 +885,6 @@ func (h *SocialHandler) RefreshConnection(c *fiber.Ctx) error {
 		})
 	}
 
-	// Get connection
 	db := database.GetDB()
 	var connection models.SocialConnection
 	if err := db.Where("id = ? AND brand_id = ?", connectionID, brandUUID).First(&connection).Error; err != nil {
@@ -662,8 +893,6 @@ func (h *SocialHandler) RefreshConnection(c *fiber.Ctx) error {
 		})
 	}
 
-	// For now, return instruction to re-authenticate
-	// In production, you'd implement token refresh for platforms that support it
 	return c.JSON(fiber.Map{
 		"message":     "Please re-authenticate to refresh the connection",
 		"connect_url": fmt.Sprintf("/api/v1/brands/%s/social/%s/connect", brandIDParam, connection.Platform),
@@ -733,12 +962,12 @@ func (h *SocialHandler) decryptToken(ciphertext []byte) (string, error) {
 	return string(plaintext), nil
 }
 
-// EncodeToken is a helper to base64 encode encrypted token for storage
+// EncodeToken is a helper to base64 encode encrypted token
 func EncodeToken(data []byte) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
 
-// DecodeToken is a helper to base64 decode encrypted token from storage
+// DecodeToken is a helper to base64 decode encrypted token
 func DecodeToken(encoded string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(encoded)
 }

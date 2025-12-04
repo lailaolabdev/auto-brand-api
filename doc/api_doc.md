@@ -2865,9 +2865,93 @@ Connect your brand to Facebook, Instagram, or TikTok for automated posting and A
 
 ---
 
-### Step 1: Get OAuth Connect URL
+### ⭐ RECOMMENDED: Connect with SDK Token
 
-Get the OAuth authorization URL to redirect the user.
+Use native Facebook/TikTok SDK in your mobile app for the best user experience. This is the **recommended** method.
+
+**Endpoint:** `POST /brands/:id/social/:platform/connect-sdk`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+- `:platform` - `facebook`, `instagram`, or `tiktok`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "access_token": "SDK_OBTAINED_ACCESS_TOKEN",
+  "page_id": "facebook-page-id",           // Optional: For Facebook, specify which page
+  "page_access_token": "page-access-token", // Optional: If SDK provides page token
+  "account_name": "My Business Page"       // Optional: Display name
+}
+```
+
+**Response:** `201 Created`
+```json
+{
+  "id": "connection-uuid",
+  "brand_id": "brand-uuid",
+  "platform": "facebook",
+  "provider_account_id": "page-id-12345",
+  "account_name": "My Business Page",
+  "status": "connected",
+  "token_expires_at": "2026-02-01T00:00:00Z",
+  "created_at": "2025-12-05T10:30:00Z"
+}
+```
+
+**Flutter Example:**
+```dart
+// 1. Use Facebook Login SDK
+final LoginResult result = await FacebookAuth.instance.login(
+  permissions: ['pages_manage_posts', 'pages_read_engagement', 'pages_show_list'],
+);
+
+if (result.status == LoginStatus.success) {
+  final accessToken = result.accessToken!.token;
+  
+  // 2. Send to backend
+  final response = await api.post('/brands/current/social/facebook/connect-sdk', {
+    'access_token': accessToken,
+    // 'page_id': 'specific-page-id', // Optional
+  });
+  
+  // 3. Connection created!
+  print('Connected: ${response.data['account_name']}');
+}
+```
+
+**JavaScript Example:**
+```javascript
+// Using Facebook SDK
+FB.login(function(response) {
+  if (response.authResponse) {
+    const accessToken = response.authResponse.accessToken;
+    
+    // Send to backend
+    await api.post('/brands/current/social/facebook/connect-sdk', {
+      access_token: accessToken
+    });
+  }
+}, { scope: 'pages_manage_posts,pages_read_engagement,pages_show_list' });
+```
+
+**Errors:**
+- `400` - Invalid token, missing access_token, or multiple pages (specify page_id)
+- `401` - Unauthorized
+- `404` - Brand not found
+- `503` - OAuth not configured
+
+---
+
+### Fallback: Get OAuth Connect URL
+
+Alternative method using OAuth redirect (for web or when SDK is unavailable).
 
 **Endpoint:** `GET /brands/:id/social/:platform/connect`
 
@@ -6621,6 +6705,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-05  
-**Version:** 2.12.0 - Real OAuth Implementation  
+**Version:** 2.13.0 - SDK-Based Social Connection  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Complete OAuth flow for Facebook, Instagram & TikTok! 🔗 Real token exchange, CSRF protection, mobile deep links.
+**NEW:** SDK-based social connection! 📱 Use native Facebook/TikTok SDKs for seamless login. `POST /social/:platform/connect-sdk`

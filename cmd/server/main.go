@@ -386,8 +386,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	products.Delete("/:product_id", productHandler.DeleteProduct) // Delete product
 
 	// Social connection endpoints (OAuth flow)
-	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)           // Step 1: Get OAuth URL
-	brands.Post("/:id/social/:platform/callback", socialHandler.HandleCallback)        // Step 2 (alt): Mobile sends code
+	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)           // Step 1: Get OAuth URL (fallback)
+	brands.Post("/:id/social/:platform/callback", socialHandler.HandleCallback)        // Step 2 (alt): Mobile sends code (fallback)
+	brands.Post("/:id/social/:platform/connect-sdk", socialHandler.ConnectWithSDK)     // ✅ RECOMMENDED: SDK-based connection
 	brands.Get("/:id/social/:platform/pages", socialHandler.GetFacebookPages)          // List Facebook pages (optional)
 	brands.Get("/:id/social", socialHandler.ListConnections)                           // List all connections
 	brands.Delete("/:id/social/:connection_id", socialHandler.DisconnectAccount)       // Disconnect account

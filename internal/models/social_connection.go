@@ -1,6 +1,9 @@
 package models
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,6 +38,44 @@ func (SocialConnection) TableName() string {
 	return "social_connections"
 }
 
+// DecryptToken decrypts the stored OAuth token using the provided encryption key
+func (s *SocialConnection) DecryptToken(encryptionKey string) (string, error) {
+	if len(s.EncryptedToken) == 0 {
+		return "", fmt.Errorf("no encrypted token found")
+	}
+
+	key := []byte(encryptionKey)
+	if len(key) > 32 {
+		key = key[:32]
+	} else if len(key) < 32 {
+		paddedKey := make([]byte, 32)
+		copy(paddedKey, key)
+		key = paddedKey
+	}
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", fmt.Errorf("failed to create cipher: %w", err)
+	}
+
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", fmt.Errorf("failed to create GCM: %w", err)
+	}
+
+	nonceSize := gcm.NonceSize()
+	if len(s.EncryptedToken) < nonceSize {
+		return "", fmt.Errorf("ciphertext too short")
+	}
+
+	nonce, ciphertext := s.EncryptedToken[:nonceSize], s.EncryptedToken[nonceSize:]
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	if err != nil {
+		return "", fmt.Errorf("failed to decrypt: %w", err)
+	}
+
+	return string(plaintext), nil
+}
+
 // Ensure unique constraint: (BrandID, Platform, ProviderAccountID)
 // This will be defined in migration
-

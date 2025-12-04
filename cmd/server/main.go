@@ -68,6 +68,23 @@ func main() {
 		}
 	}()
 
+	// Initialize Facebook service
+	facebookService := services.NewFacebookService(
+		cfg.Facebook.AppID,
+		cfg.Facebook.AppSecret,
+		cfg.Facebook.GraphAPIVersion,
+	)
+	log.Println("✅ Facebook service initialized")
+
+	// Initialize Conversation AI service (for chatbot)
+	var conversationAIService *services.ConversationAIService
+	if aiService != nil && aiService.GetClient() != nil {
+		conversationAIService = services.NewConversationAIService(aiService.GetClient())
+		log.Println("✅ Conversation AI service initialized")
+	} else {
+		log.Println("⚠️ Conversation AI service not initialized (AI service unavailable)")
+	}
+
 	// Initialize cron scheduler
 	scheduler := jobs.NewScheduler()
 
@@ -161,7 +178,7 @@ func main() {
 	}))
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, conversationAIService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -186,7 +203,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, conversationAIService *services.ConversationAIService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -226,6 +243,14 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Content plan handler (AI-powered content strategy) - uses strategyService from main()
 	contentPlanHandler := handlers.NewContentPlanHandler(strategyService)
 
+	// Webhook handler (Facebook, TikTok, etc.)
+	webhookHandler := handlers.NewWebhookHandler(
+		facebookService,
+		conversationAIService,
+		cfg.Facebook.WebhookVerifyToken,
+		cfg.JWTSecret, // Use JWT secret as encryption key (same as social_handler)
+	)
+
 	// Auth middleware
 	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
 
@@ -237,9 +262,13 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	auth.Post("/verify-otp", authHandler.VerifyOTP)
 	auth.Post("/refresh-token", authHandler.RefreshToken)
 
-	// Webhooks (public)
+	// Webhooks (public - these don't require auth, they're called by external services)
 	webhooks := v1.Group("/webhooks")
 	webhooks.Post("/phajay", paymentHandler.PhajayWebhook)
+
+	// Facebook/Meta webhooks (for AI Chatbot)
+	webhooks.Get("/facebook", webhookHandler.VerifyFacebookWebhook)  // Facebook verification challenge
+	webhooks.Post("/facebook", webhookHandler.HandleFacebookWebhook) // Facebook events (messages, comments)
 
 	// --- Protected Routes (require authentication) ---
 

@@ -18,9 +18,10 @@
 6. [Posts](#posts)
 7. [Content Plans (AI Marketing Consultant)](#content-plans)
 8. [Social Connections](#social-connections)
-9. [Payments](#payments)
-10. [Error Codes](#error-codes)
-11. [Rate Limiting](#rate-limiting)
+9. [AI Chatbot & Webhooks](#ai-chatbot--webhooks) ⭐ **NEW**
+10. [Payments](#payments)
+11. [Error Codes](#error-codes)
+12. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -3001,6 +3002,303 @@ if (response.status === 204) {
 
 ---
 
+## AI Chatbot & Webhooks
+
+### 🤖 AI-Powered Sales Assistant
+
+The AI Chatbot system automatically responds to customer comments and messages on Facebook, Instagram, and TikTok. It acts as a 24/7 sales assistant that can:
+
+- **Understand customer intent** (inquiries, orders, complaints)
+- **Respond in multiple languages** (Lao, Thai, English)
+- **Guide customers through the purchase process**
+- **Create orders automatically** (Phase 2)
+- **Send payment links** (Phase 2)
+- **Track deliveries** (Phase 2)
+
+**Key Features:**
+- ✅ Multi-language support (ລາວ, ไทย, English)
+- ✅ Intent recognition (price inquiry, order, tracking, etc.)
+- ✅ Context-aware responses
+- ✅ Product catalog integration
+- ✅ Conversation history tracking
+- ✅ Sentiment analysis
+
+---
+
+### Facebook Webhook Verification
+
+Facebook requires webhook verification before sending events. This endpoint handles the verification challenge.
+
+**Endpoint:** `GET /webhooks/facebook`
+
+**Query Parameters:**
+- `hub.mode` - Should be "subscribe"
+- `hub.verify_token` - Your configured verify token
+- `hub.challenge` - Challenge string to return
+
+**Example:**
+```bash
+GET /api/v1/webhooks/facebook?hub.mode=subscribe&hub.verify_token=YOUR_TOKEN&hub.challenge=CHALLENGE_STRING
+```
+
+**Response:** `200 OK`
+```
+CHALLENGE_STRING
+```
+
+**Response (Failed):** `403 Forbidden`
+```json
+{
+  "error": "Verification failed"
+}
+```
+
+**Setup Instructions:**
+1. Create a Facebook App at [developers.facebook.com](https://developers.facebook.com)
+2. Add the Messenger product
+3. Configure webhook URL: `https://your-domain.com/api/v1/webhooks/facebook`
+4. Set verify token (same as `FACEBOOK_WEBHOOK_VERIFY_TOKEN` env var)
+5. Subscribe to: `messages`, `messaging_postbacks`, `feed`
+
+---
+
+### Facebook Webhook Events
+
+Receives and processes Facebook events (messages, comments, postbacks).
+
+**Endpoint:** `POST /webhooks/facebook`
+
+**Headers:**
+```
+Content-Type: application/json
+X-Hub-Signature-256: sha256=<signature>
+```
+
+**Request Body (Messenger Message):**
+```json
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "PAGE_ID",
+      "time": 1234567890,
+      "messaging": [
+        {
+          "sender": { "id": "USER_ID" },
+          "recipient": { "id": "PAGE_ID" },
+          "timestamp": 1234567890,
+          "message": {
+            "mid": "MESSAGE_ID",
+            "text": "ສົນໃຈອັນນີ້ລາຄາເທົ່າໃດ?"
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Request Body (Page Comment):**
+```json
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "PAGE_ID",
+      "time": 1234567890,
+      "changes": [
+        {
+          "field": "feed",
+          "value": {
+            "from": { "id": "USER_ID", "name": "Customer Name" },
+            "item": "comment",
+            "comment_id": "COMMENT_ID",
+            "post_id": "POST_ID",
+            "message": "ລາຄາເທົ່າໃດ?",
+            "verb": "add",
+            "created_time": 1234567890
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Response:** `200 OK`
+
+**What Happens:**
+1. Webhook verifies signature (security)
+2. Identifies the brand from Page ID
+3. Finds or creates conversation
+4. Analyzes message with AI (intent, language, entities)
+5. Generates AI response based on context
+6. Sends reply via Facebook API
+7. Stores conversation history
+
+---
+
+### Conversation Flow
+
+```
+Customer comments: "ສົນໃຈອັນນີ້"
+         ↓
+AI detects: Intent=product_inquiry, Language=lo
+         ↓
+AI generates response in Lao
+         ↓
+Auto-reply: "ຂອບໃຈທີ່ສົນໃຈ! ອັນນີ້ລາຄາ 50,000 ກີບ ☕ ສົນໃຈສັ່ງເລີຍບໍ?"
+```
+
+---
+
+### Supported Customer Intents
+
+| Intent | Triggers (Lao/Thai/English) | AI Action |
+|--------|----------------------------|-----------|
+| `greeting` | ສະບາຍດີ, สวัสดี, hello | Welcome message |
+| `price_inquiry` | ລາຄາເທົ່າໃດ, ราคาเท่าไหร่, how much | Reply with price |
+| `product_inquiry` | ສົນໃຈ, สนใจ, interested | Product details |
+| `variant_inquiry` | ມີສີອື່ນບໍ, มีสีอื่นไหม, other colors | Show variants |
+| `stock_inquiry` | ມີບໍ, มีไหม, available | Check stock |
+| `delivery_inquiry` | ສົ່ງໄດ້ບໍ, ส่งได้ไหม, can deliver | Delivery info |
+| `order_intent` | ສັ່ງເລີຍ, สั่งเลย, order | Start order process |
+| `payment_confirm` | ຈ່າຍແລ້ວ, จ่ายแล้ว, paid | Confirm payment |
+| `tracking_inquiry` | ສົ່ງຮອດໃສ, ส่งถึงไหน, where is order | Tracking info |
+| `thanks` | ຂອບໃຈ, ขอบคุณ, thank you | Appreciation |
+| `cancel` | ຍົກເລີກ, ยกเลิก, cancel | Cancel order |
+
+---
+
+### Conversation States
+
+| State | Description | Next Actions |
+|-------|-------------|--------------|
+| `new` | Just started | → `browsing` or `inquiry` |
+| `browsing` | Looking at products | → `interested` |
+| `inquiry` | Asking questions | → `interested` |
+| `interested` | Shows interest | → `collecting_info` |
+| `collecting_info` | Getting address/phone | → `order_created` |
+| `order_created` | Order created | → `payment_sent` |
+| `payment_sent` | Payment link sent | → `paid` |
+| `paid` | Payment confirmed | → `delivering` |
+| `delivering` | Being delivered | → `completed` |
+| `completed` | Delivered | Done! |
+| `cancelled` | Customer cancelled | End |
+| `abandoned` | No response 24h+ | Can restart |
+
+---
+
+### Environment Variables
+
+```bash
+# Facebook/Meta Configuration
+FACEBOOK_APP_ID=your_app_id
+FACEBOOK_APP_SECRET=your_app_secret
+FACEBOOK_WEBHOOK_VERIFY_TOKEN=your_custom_verify_token
+FACEBOOK_GRAPH_API_VERSION=v18.0
+```
+
+---
+
+### Database Tables
+
+**conversations**
+- Tracks ongoing chat conversations
+- Links to brand and customer
+- Stores state and context
+
+**conversation_messages**
+- Individual messages in conversation
+- AI analysis results (intent, sentiment)
+- Delivery status tracking
+
+---
+
+### Example: Complete Chatbot Conversation
+
+```
+📱 Customer: "ກາເຟນີ້ລາຄາເທົ່າໃດ?"
+   AI Intent: price_inquiry
+   AI Language: lo (Lao)
+
+🤖 AI Reply: "ກາເຟນີ້ລາຄາ 35,000 ກີບ ☕ 
+             ເຮັດຈາກເມັດກາເຟຄຸນນະພາບສູງ!
+             ສົນໃຈສັ່ງບໍ?"
+
+📱 Customer: "ສັ່ງ 2 ແກ້ວ"
+   AI Intent: order_intent
+   AI Entities: quantity=2
+
+🤖 AI Reply: "ຂອບໃຈ! ສັ່ງ 2 ແກ້ວ = 70,000 ກີບ
+             ກະລຸນາສົ່ງທີ່ຢູ່ ແລະ ເບີໂທ 📍📱"
+
+📱 Customer: "ບ້ານດົງໂດກ 020xxxxxxxx"
+   AI Intent: address_provide
+   AI Entities: address="ບ້ານດົງໂດກ", phone="020xxxxxxxx"
+
+🤖 AI Reply: "ຮັບແລ້ວ! 📦
+             - 2 ແກ້ວ = 70,000 ກີບ
+             - ຄ່າສົ່ງ = 15,000 ກີບ  
+             - ລວມ = 85,000 ກີບ
+             
+             ຈ່າຍເງິນຜ່ານ BCEL OnePay:
+             [QR CODE LINK]"
+
+📱 Customer: "ຈ່າຍແລ້ວ"
+   AI Intent: payment_confirm
+
+🤖 AI Reply: "ຂອບໃຈ! ✅ ກຳລັງກວດສອບການຈ່າຍເງິນ..."
+```
+
+---
+
+### Frontend Integration
+
+The chatbot works automatically once webhooks are configured. For a custom chat interface:
+
+```javascript
+// Example: Display conversation for customer support dashboard
+
+// Get conversations for brand
+const response = await fetch('/api/v1/brands/current/conversations', {
+  headers: { 'Authorization': `Bearer ${token}` }
+});
+const { data: conversations } = await response.json();
+
+// Get messages for a conversation
+const messagesResponse = await fetch(`/api/v1/conversations/${conversationId}/messages`, {
+  headers: { 'Authorization': `Bearer ${token}` }
+});
+const { data: messages } = await messagesResponse.json();
+
+// Display in UI
+messages.forEach(msg => {
+  const sender = msg.sender === 'customer' ? '👤' : '🤖';
+  console.log(`${sender} ${msg.content}`);
+});
+```
+
+---
+
+### Security
+
+- ✅ **Signature Verification** - All webhooks verified with `X-Hub-Signature-256`
+- ✅ **Token Encryption** - Access tokens stored encrypted (AES-GCM)
+- ✅ **No Token Exposure** - Tokens never returned in API responses
+- ✅ **Rate Limiting** - Prevents abuse (recommended: use Cloudflare)
+
+---
+
+### Limitations (Phase 1)
+
+- ⚠️ Order creation is manual (Phase 2)
+- ⚠️ Payment links not automated (Phase 2)
+- ⚠️ Delivery tracking not integrated (Phase 2)
+- ⚠️ TikTok/Instagram webhooks coming soon
+
+---
+
 ## Payments
 
 ### Create Checkout Session
@@ -3462,6 +3760,45 @@ const createPost = async (postData) => {
 
 ## 📝 Changelog
 
+### 🤖 Version 2.5.0 - AI Chatbot (Phase 1)
+
+**🎯 NEW FEATURE: AI Sales Assistant Chatbot**
+
+The system now includes an AI-powered chatbot that automatically responds to customer messages and comments on Facebook!
+
+**What's New:**
+- 🤖 **AI Conversation Engine** - Understands customer intent and generates contextual responses
+- 🌐 **Multi-language Support** - Lao (ລາວ), Thai (ไทย), English
+- 💬 **Facebook Integration** - Responds to Messenger messages and page comments
+- 📊 **Intent Recognition** - Detects price inquiries, orders, complaints, etc.
+- 📝 **Conversation Tracking** - Full history with AI analysis
+- 🎯 **Product Awareness** - AI uses your product catalog in responses
+- 😊 **Sentiment Analysis** - Understands customer mood
+
+**New Endpoints:**
+- `GET /webhooks/facebook` - Webhook verification
+- `POST /webhooks/facebook` - Receive Facebook events
+
+**New Database Tables:**
+- `conversations` - Track customer conversations
+- `conversation_messages` - Store all messages with AI analysis
+
+**Environment Variables:**
+```bash
+FACEBOOK_APP_ID=your_app_id
+FACEBOOK_APP_SECRET=your_app_secret
+FACEBOOK_WEBHOOK_VERIFY_TOKEN=your_verify_token
+FACEBOOK_GRAPH_API_VERSION=v18.0
+```
+
+**Coming in Phase 2:**
+- 📦 Automatic order creation
+- 💳 Payment link integration (BCEL OnePay, PromptPay)
+- 🚚 Delivery system integration (Lalamove, Kerry)
+- 📱 TikTok & Instagram support
+
+---
+
 ### ⚡ Version 2.4.0 - Asynchronous Content Generation
 
 **🚀 MAJOR UPDATE: No More Timeouts!**
@@ -3637,7 +3974,7 @@ GET /content-plans/:id → 200 OK
 
 ---
 
-**Last Updated:** 2025-11-28  
-**Version:** 2.4.0 - Asynchronous Content Generation  
+**Last Updated:** 2025-12-04  
+**Version:** 2.5.0 - AI Chatbot (Phase 1)  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Async content generation (no timeouts!), real-time progress, background workers ⚡📊🔄
+**NEW:** AI Chatbot for Facebook! Auto-reply to comments/messages in Lao, Thai, English 🤖💬🌐

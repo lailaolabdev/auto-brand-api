@@ -18,6 +18,11 @@ type AIService struct {
 	geminiClient *genai.Client
 }
 
+// GetClient returns the underlying Gemini client (for use by other services)
+func (s *AIService) GetClient() *genai.Client {
+	return s.geminiClient
+}
+
 // NewAIService creates a new AI service instance using Gemini API key
 func NewAIService(apiKey string) (*AIService, error) {
 	if apiKey == "" {

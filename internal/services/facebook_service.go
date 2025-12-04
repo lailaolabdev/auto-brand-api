@@ -1,0 +1,417 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// FacebookService handles Facebook Graph API interactions
+type FacebookService struct {
+	appID           string
+	appSecret       string
+	graphAPIVersion string
+	httpClient      *http.Client
+}
+
+// NewFacebookService creates a new FacebookService
+func NewFacebookService(appID, appSecret, graphAPIVersion string) *FacebookService {
+	return &FacebookService{
+		appID:           appID,
+		appSecret:       appSecret,
+		graphAPIVersion: graphAPIVersion,
+		httpClient: &http.Client{
+			Timeout: 30 * time.Second,
+		},
+	}
+}
+
+// GraphAPIBaseURL returns the base URL for Graph API
+func (s *FacebookService) GraphAPIBaseURL() string {
+	return fmt.Sprintf("https://graph.facebook.com/%s", s.graphAPIVersion)
+}
+
+// VerifyWebhookSignature verifies that the request came from Facebook
+func (s *FacebookService) VerifyWebhookSignature(signature string, body []byte) bool {
+	if signature == "" || s.appSecret == "" {
+		log.Printf("⚠️ [FACEBOOK] Missing signature or app secret")
+		return false
+	}
+
+	// Signature format: sha256=<hex>
+	parts := strings.SplitN(signature, "=", 2)
+	if len(parts) != 2 || parts[0] != "sha256" {
+		log.Printf("⚠️ [FACEBOOK] Invalid signature format")
+		return false
+	}
+
+	expectedSignature := parts[1]
+
+	// Compute HMAC SHA256
+	mac := hmac.New(sha256.New, []byte(s.appSecret))
+	mac.Write(body)
+	actualSignature := hex.EncodeToString(mac.Sum(nil))
+
+	return hmac.Equal([]byte(expectedSignature), []byte(actualSignature))
+}
+
+// SendCommentReply sends a reply to a Facebook comment
+func (s *FacebookService) SendCommentReply(ctx context.Context, pageAccessToken, commentID, message string) (*FacebookCommentReplyResponse, error) {
+	log.Printf("🔵 [FACEBOOK] Sending reply to comment %s", commentID)
+
+	url := fmt.Sprintf("%s/%s/comments", s.GraphAPIBaseURL(), commentID)
+
+	payload := map[string]string{
+		"message": message,
+	}
+	jsonPayload, _ := json.Marshal(payload)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonPayload))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Reply failed: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var response FacebookCommentReplyResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Reply sent successfully, ID: %s", response.ID)
+	return &response, nil
+}
+
+// SendMessengerMessage sends a message via Messenger
+func (s *FacebookService) SendMessengerMessage(ctx context.Context, pageAccessToken, recipientID string, message *MessengerMessage) (*MessengerSendResponse, error) {
+	log.Printf("🔵 [FACEBOOK] Sending Messenger message to %s", recipientID)
+
+	url := fmt.Sprintf("%s/me/messages", s.GraphAPIBaseURL())
+
+	payload := MessengerSendRequest{
+		Recipient: MessengerRecipient{ID: recipientID},
+		Message:   *message,
+	}
+	jsonPayload, _ := json.Marshal(payload)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonPayload))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Message send failed: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var response MessengerSendResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Message sent successfully, ID: %s", response.MessageID)
+	return &response, nil
+}
+
+// SendQuickReplies sends a message with quick reply buttons
+func (s *FacebookService) SendQuickReplies(ctx context.Context, pageAccessToken, recipientID, text string, quickReplies []QuickReply) (*MessengerSendResponse, error) {
+	message := &MessengerMessage{
+		Text:         text,
+		QuickReplies: quickReplies,
+	}
+	return s.SendMessengerMessage(ctx, pageAccessToken, recipientID, message)
+}
+
+// GetUserProfile fetches user profile from Facebook
+func (s *FacebookService) GetUserProfile(ctx context.Context, pageAccessToken, userID string) (*FacebookUserProfile, error) {
+	log.Printf("🔵 [FACEBOOK] Fetching user profile for %s", userID)
+
+	url := fmt.Sprintf("%s/%s?fields=first_name,last_name,name,profile_pic,locale", s.GraphAPIBaseURL(), userID)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("⚠️ [FACEBOOK] Failed to get user profile: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var profile FacebookUserProfile
+	if err := json.Unmarshal(body, &profile); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Got user profile: %s", profile.Name)
+	return &profile, nil
+}
+
+// GetPostDetails fetches post details including the product context
+func (s *FacebookService) GetPostDetails(ctx context.Context, pageAccessToken, postID string) (*FacebookPostDetails, error) {
+	log.Printf("🔵 [FACEBOOK] Fetching post details for %s", postID)
+
+	url := fmt.Sprintf("%s/%s?fields=message,created_time,full_picture,attachments", s.GraphAPIBaseURL(), postID)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var post FacebookPostDetails
+	if err := json.Unmarshal(body, &post); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	return &post, nil
+}
+
+// ====== Request/Response Types ======
+
+// FacebookCommentReplyResponse is the response from posting a comment reply
+type FacebookCommentReplyResponse struct {
+	ID string `json:"id"`
+}
+
+// MessengerSendRequest is the request body for sending a Messenger message
+type MessengerSendRequest struct {
+	Recipient MessengerRecipient `json:"recipient"`
+	Message   MessengerMessage   `json:"message"`
+}
+
+// MessengerRecipient identifies the message recipient
+type MessengerRecipient struct {
+	ID string `json:"id"`
+}
+
+// MessengerMessage is the message content
+type MessengerMessage struct {
+	Text         string       `json:"text,omitempty"`
+	Attachment   *Attachment  `json:"attachment,omitempty"`
+	QuickReplies []QuickReply `json:"quick_replies,omitempty"`
+}
+
+// Attachment for rich messages (images, templates)
+type Attachment struct {
+	Type    string            `json:"type"` // "image", "template"
+	Payload AttachmentPayload `json:"payload"`
+}
+
+// AttachmentPayload is the payload for attachments
+type AttachmentPayload struct {
+	URL          string    `json:"url,omitempty"`           // For images
+	TemplateType string    `json:"template_type,omitempty"` // "generic", "button"
+	Elements     []Element `json:"elements,omitempty"`      // For templates
+	Buttons      []Button  `json:"buttons,omitempty"`       // For button template
+}
+
+// Element is an element in a template message
+type Element struct {
+	Title         string   `json:"title"`
+	Subtitle      string   `json:"subtitle,omitempty"`
+	ImageURL      string   `json:"image_url,omitempty"`
+	DefaultAction *Button  `json:"default_action,omitempty"`
+	Buttons       []Button `json:"buttons,omitempty"`
+}
+
+// Button is a button in a template message
+type Button struct {
+	Type    string `json:"type"` // "web_url", "postback", "phone_number"
+	Title   string `json:"title"`
+	URL     string `json:"url,omitempty"`     // For web_url
+	Payload string `json:"payload,omitempty"` // For postback
+}
+
+// QuickReply is a quick reply button
+type QuickReply struct {
+	ContentType string `json:"content_type"` // "text", "user_phone_number", "user_email"
+	Title       string `json:"title,omitempty"`
+	Payload     string `json:"payload,omitempty"`
+	ImageURL    string `json:"image_url,omitempty"`
+}
+
+// MessengerSendResponse is the response from sending a message
+type MessengerSendResponse struct {
+	RecipientID string `json:"recipient_id"`
+	MessageID   string `json:"message_id"`
+}
+
+// FacebookUserProfile is the user profile data
+type FacebookUserProfile struct {
+	ID         string `json:"id"`
+	FirstName  string `json:"first_name"`
+	LastName   string `json:"last_name"`
+	Name       string `json:"name"`
+	ProfilePic string `json:"profile_pic"`
+	Locale     string `json:"locale"`
+}
+
+// FacebookPostDetails contains post information
+type FacebookPostDetails struct {
+	ID          string `json:"id"`
+	Message     string `json:"message"`
+	CreatedTime string `json:"created_time"`
+	FullPicture string `json:"full_picture"`
+}
+
+// ====== Webhook Event Types ======
+
+// FacebookWebhookEvent is the top-level webhook event from Facebook
+type FacebookWebhookEvent struct {
+	Object string                 `json:"object"` // "page"
+	Entry  []FacebookWebhookEntry `json:"entry"`
+}
+
+// FacebookWebhookEntry is an entry in the webhook event
+type FacebookWebhookEntry struct {
+	ID        string                   `json:"id"`                  // Page ID
+	Time      int64                    `json:"time"`                // Timestamp
+	Messaging []FacebookMessagingEvent `json:"messaging,omitempty"` // Messenger events
+	Changes   []FacebookChangeEvent    `json:"changes,omitempty"`   // Feed events (comments, etc.)
+}
+
+// FacebookMessagingEvent is a Messenger event
+type FacebookMessagingEvent struct {
+	Sender    FacebookSender    `json:"sender"`
+	Recipient FacebookRecipient `json:"recipient"`
+	Timestamp int64             `json:"timestamp"`
+	Message   *FacebookMessage  `json:"message,omitempty"`
+	Postback  *FacebookPostback `json:"postback,omitempty"`
+	Referral  *FacebookReferral `json:"referral,omitempty"`
+}
+
+// FacebookSender is the sender of a message
+type FacebookSender struct {
+	ID string `json:"id"`
+}
+
+// FacebookRecipient is the recipient of a message
+type FacebookRecipient struct {
+	ID string `json:"id"`
+}
+
+// FacebookMessage is a message in a Messenger event
+type FacebookMessage struct {
+	MID         string                      `json:"mid"`
+	Text        string                      `json:"text,omitempty"`
+	Attachments []FacebookAttachment        `json:"attachments,omitempty"`
+	QuickReply  *FacebookQuickReplyResponse `json:"quick_reply,omitempty"`
+}
+
+// FacebookAttachment is an attachment in a message
+type FacebookAttachment struct {
+	Type    string                    `json:"type"` // "image", "audio", "video", "file", "location"
+	Payload FacebookAttachmentPayload `json:"payload"`
+}
+
+// FacebookAttachmentPayload is the payload of an attachment
+type FacebookAttachmentPayload struct {
+	URL         string               `json:"url,omitempty"`
+	Coordinates *FacebookCoordinates `json:"coordinates,omitempty"`
+}
+
+// FacebookCoordinates for location attachments
+type FacebookCoordinates struct {
+	Lat  float64 `json:"lat"`
+	Long float64 `json:"long"`
+}
+
+// FacebookQuickReplyResponse when user clicks a quick reply
+type FacebookQuickReplyResponse struct {
+	Payload string `json:"payload"`
+}
+
+// FacebookPostback when user clicks a postback button
+type FacebookPostback struct {
+	Title   string `json:"title"`
+	Payload string `json:"payload"`
+}
+
+// FacebookReferral for referral tracking
+type FacebookReferral struct {
+	Ref    string `json:"ref"`
+	Source string `json:"source"`
+	Type   string `json:"type"`
+}
+
+// FacebookChangeEvent is a feed change event (comments, reactions, etc.)
+type FacebookChangeEvent struct {
+	Field string              `json:"field"` // "feed"
+	Value FacebookChangeValue `json:"value"`
+}
+
+// FacebookChangeValue is the value of a change event
+type FacebookChangeValue struct {
+	From        FacebookFrom `json:"from"`
+	Item        string       `json:"item"` // "comment", "reaction", "post"
+	CommentID   string       `json:"comment_id"`
+	PostID      string       `json:"post_id"`
+	ParentID    string       `json:"parent_id"` // Parent comment ID if reply
+	Message     string       `json:"message"`   // Comment text
+	Verb        string       `json:"verb"`      // "add", "edited", "remove"
+	CreatedTime int64        `json:"created_time"`
+}
+
+// FacebookFrom is the sender info in a change event
+type FacebookFrom struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}

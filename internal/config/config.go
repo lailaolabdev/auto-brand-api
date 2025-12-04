@@ -42,8 +42,19 @@ type Config struct {
 	// SMS Provider
 	SMSAPIKey string
 
+	// Facebook/Meta Integration
+	Facebook FacebookConfig
+
 	// Security Settings
 	Security SecurityConfig
+}
+
+// FacebookConfig holds Facebook/Meta API configuration
+type FacebookConfig struct {
+	AppID              string // Facebook App ID
+	AppSecret          string // Facebook App Secret
+	WebhookVerifyToken string // Token for webhook verification
+	GraphAPIVersion    string // e.g., "v18.0"
 }
 
 // SecurityConfig holds security-related configuration
@@ -87,6 +98,13 @@ func Load() (*Config, error) {
 		PhajayWebhookSecret: getEnv("PHAJAY_WEBHOOK_SECRET", ""),
 
 		SMSAPIKey: getEnv("SMS_API_KEY", ""),
+
+		Facebook: FacebookConfig{
+			AppID:              getEnv("FACEBOOK_APP_ID", ""),
+			AppSecret:          getEnv("FACEBOOK_APP_SECRET", ""),
+			WebhookVerifyToken: getEnv("FACEBOOK_WEBHOOK_VERIFY_TOKEN", ""),
+			GraphAPIVersion:    getEnv("FACEBOOK_GRAPH_API_VERSION", "v18.0"),
+		},
 
 		Security: SecurityConfig{
 			OTPLength:          getEnvAsInt("OTP_LENGTH", 6),

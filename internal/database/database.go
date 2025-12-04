@@ -79,6 +79,8 @@ func Migrate() error {
 		&models.ContentPlan{},
 		&models.Post{},
 		&models.PaymentTx{},
+		&models.Conversation{},
+		&models.ConversationMessage{},
 	)
 
 	if err != nil {
@@ -119,6 +121,41 @@ func Migrate() error {
 		ON content_plans(brand_id, status, created_at DESC)
 	`).Error; err != nil {
 		log.Printf("⚠️ Warning: Could not create brand_status index: %v", err)
+	}
+
+	// Indexes for AI Chatbot Conversations
+	log.Println("🔄 Creating indexes for conversations...")
+
+	// Index for finding conversations by customer
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_conversations_customer 
+		ON conversations(brand_id, customer_platform_id, platform)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create conversations customer index: %v", err)
+	}
+
+	// Index for finding recent conversations
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_conversations_recent 
+		ON conversations(brand_id, last_message_at DESC)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create conversations recent index: %v", err)
+	}
+
+	// Index for conversation state queries
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_conversations_state 
+		ON conversations(brand_id, state)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create conversations state index: %v", err)
+	}
+
+	// Index for messages by conversation
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_conversation_messages_conv 
+		ON conversation_messages(conversation_id, created_at)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create messages conversation index: %v", err)
 	}
 
 	log.Println("✅ Database migrations and indexes completed")

@@ -278,6 +278,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Order handler (e-commerce orders from chatbot)
 	orderHandler := handlers.NewOrderHandler()
 
+	// Analytics handler (dashboard metrics)
+	analyticsHandler := handlers.NewAnalyticsHandler()
+
 	// Auth middleware
 	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
 
@@ -344,6 +347,12 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Order endpoints (e-commerce from AI chatbot)
 	brands.Get("/:id/orders", orderHandler.ListOrders)          // List orders for brand
 	brands.Get("/:id/orders/stats", orderHandler.GetOrderStats) // Get order statistics
+
+	// Analytics endpoints (dashboard metrics)
+	brands.Get("/:id/analytics/overview", analyticsHandler.GetOverview)                   // Dashboard overview
+	brands.Get("/:id/analytics/conversations", analyticsHandler.GetConversationAnalytics) // Conversation metrics
+	brands.Get("/:id/analytics/payments", analyticsHandler.GetPaymentAnalytics)           // Payment/revenue metrics
+	brands.Get("/:id/analytics/content", analyticsHandler.GetContentAnalytics)            // Content performance
 
 	// Order management endpoints (access by order_id)
 	orders := v1.Group("/orders", authMiddleware)

@@ -19,10 +19,11 @@
 7. [Content Plans (AI Marketing Consultant)](#content-plans)
 8. [Social Connections](#social-connections)
 9. [AI Chatbot & Webhooks](#ai-chatbot--webhooks)
-10. [Orders (E-Commerce)](#orders-e-commerce) ⭐ **NEW**
+10. [Orders (E-Commerce)](#orders-e-commerce)
 11. [Payments](#payments)
-12. [Error Codes](#error-codes)
-13. [Rate Limiting](#rate-limiting)
+12. [Analytics Dashboard](#analytics-dashboard) ⭐ **NEW**
+13. [Error Codes](#error-codes)
+14. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -4111,6 +4112,388 @@ If Phapay is not configured, the system automatically creates mock payments:
 
 ---
 
+## Analytics Dashboard
+
+### 📊 Business Intelligence & Metrics
+
+The Analytics API provides comprehensive business metrics for your dashboard. Track conversations, revenue, content performance, and more.
+
+**Available Analytics:**
+- 🎯 **Overview** - Dashboard summary with key metrics
+- 💬 **Conversations** - AI chatbot performance metrics
+- 💰 **Payments** - Revenue and transaction analytics
+- 📝 **Content** - Posts and content plan metrics
+
+---
+
+### Get Overview Analytics ⭐ **NEW**
+
+Get a comprehensive dashboard summary with all key metrics.
+
+**Endpoint:** `GET /brands/:id/analytics/overview`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "total_orders": 150,
+  "today_orders": 12,
+  "pending_orders": 8,
+  "completed_orders": 120,
+  "total_revenue": 12500000,
+  "today_revenue": 850000,
+  "month_revenue": 8500000,
+  "currency": "LAK",
+  "total_conversations": 450,
+  "active_conversations": 25,
+  "today_conversations": 15,
+  "total_messages": 2500,
+  "total_posts": 180,
+  "draft_posts": 30,
+  "approved_posts": 50,
+  "posted_posts": 100,
+  "total_plans": 6,
+  "total_products": 25,
+  "active_products": 20,
+  "period_start": "2025-12-01T00:00:00Z",
+  "period_end": "2025-12-04T14:00:00Z",
+  "generated_at": "2025-12-04T14:00:00Z"
+}
+```
+
+**Use Case:**
+- Main dashboard cards
+- Quick business overview
+- Real-time KPIs
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+
+---
+
+### Get Conversation Analytics ⭐ **NEW**
+
+Get detailed AI chatbot and conversation metrics.
+
+**Endpoint:** `GET /brands/:id/analytics/conversations`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "total_conversations": 450,
+  "active_conversations": 25,
+  "new_conversations": 85,
+  "total_messages": 2500,
+  "customer_messages": 1400,
+  "ai_messages": 1100,
+  "avg_messages_per_conversation": 5.56,
+  "language_distribution": {
+    "lo": 250,
+    "th": 120,
+    "en": 80
+  },
+  "state_distribution": {
+    "new": 50,
+    "browsing": 80,
+    "interested": 120,
+    "order_created": 100,
+    "paid": 60,
+    "completed": 40
+  },
+  "platform_distribution": {
+    "facebook": 380,
+    "messenger": 50,
+    "tiktok": 20
+  },
+  "daily_conversations": [
+    {"date": "2025-11-28", "count": 15},
+    {"date": "2025-11-29", "count": 18},
+    {"date": "2025-11-30", "count": 12},
+    {"date": "2025-12-01", "count": 20},
+    {"date": "2025-12-02", "count": 22},
+    {"date": "2025-12-03", "count": 25},
+    {"date": "2025-12-04", "count": 18}
+  ],
+  "daily_messages": [
+    {"date": "2025-11-28", "count": 85},
+    {"date": "2025-11-29", "count": 92},
+    {"date": "2025-11-30", "count": 78},
+    {"date": "2025-12-01", "count": 105},
+    {"date": "2025-12-02", "count": 112},
+    {"date": "2025-12-03", "count": 130},
+    {"date": "2025-12-04", "count": 95}
+  ],
+  "period_start": "2025-11-28T00:00:00Z",
+  "period_end": "2025-12-04T14:00:00Z",
+  "generated_at": "2025-12-04T14:00:00Z"
+}
+```
+
+**Metrics Explained:**
+| Metric | Description |
+|--------|-------------|
+| `active_conversations` | Conversations with messages in last 24h |
+| `new_conversations` | Conversations created in period (7 days) |
+| `avg_messages_per_conversation` | Average messages per conversation |
+| `language_distribution` | Messages by detected language (lo, th, en) |
+| `state_distribution` | Conversations by current state |
+| `platform_distribution` | Conversations by source platform |
+| `daily_conversations` | New conversations per day (7 days) |
+| `daily_messages` | Messages sent per day (7 days) |
+
+**Use Case:**
+- AI chatbot performance dashboard
+- Language support planning
+- Customer engagement tracking
+- Platform ROI analysis
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+
+---
+
+### Get Payment Analytics ⭐ **NEW**
+
+Get detailed revenue and payment transaction metrics.
+
+**Endpoint:** `GET /brands/:id/analytics/payments`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "total_revenue": 12500000,
+  "today_revenue": 850000,
+  "week_revenue": 4500000,
+  "month_revenue": 8500000,
+  "currency": "LAK",
+  "total_transactions": 180,
+  "successful_payments": 150,
+  "failed_payments": 20,
+  "pending_payments": 8,
+  "refunded_payments": 2,
+  "success_rate": 88.24,
+  "avg_order_value": 83333.33,
+  "total_refunded": 250000,
+  "total_fees": 125000,
+  "provider_distribution": {
+    "phapay": 120,
+    "bcel_onepay": 40,
+    "cod": 20
+  },
+  "status_distribution": {
+    "paid": 150,
+    "pending": 8,
+    "failed": 20,
+    "refunded": 2
+  },
+  "daily_revenue": [
+    {"date": "2025-11-28", "revenue": 650000, "count": 8},
+    {"date": "2025-11-29", "revenue": 720000, "count": 9},
+    {"date": "2025-11-30", "revenue": 580000, "count": 7},
+    {"date": "2025-12-01", "revenue": 850000, "count": 10},
+    {"date": "2025-12-02", "revenue": 920000, "count": 11},
+    {"date": "2025-12-03", "revenue": 780000, "count": 9},
+    {"date": "2025-12-04", "revenue": 850000, "count": 10}
+  ],
+  "daily_transactions": [
+    {"date": "2025-11-28", "count": 10},
+    {"date": "2025-11-29", "count": 12},
+    {"date": "2025-11-30", "count": 8},
+    {"date": "2025-12-01", "count": 13},
+    {"date": "2025-12-02", "count": 15},
+    {"date": "2025-12-03", "count": 11},
+    {"date": "2025-12-04", "count": 12}
+  ],
+  "period_start": "2025-11-28T00:00:00Z",
+  "period_end": "2025-12-04T14:00:00Z",
+  "generated_at": "2025-12-04T14:00:00Z"
+}
+```
+
+**Metrics Explained:**
+| Metric | Description |
+|--------|-------------|
+| `total_revenue` | All-time revenue from successful payments |
+| `today_revenue` | Revenue from today's payments |
+| `week_revenue` | Revenue from last 7 days |
+| `month_revenue` | Revenue from current month |
+| `success_rate` | Percentage of successful payments |
+| `avg_order_value` | Average payment amount |
+| `total_refunded` | Total amount refunded |
+| `total_fees` | Payment gateway fees |
+| `provider_distribution` | Payments by provider (phapay, bcel, cod) |
+| `daily_revenue` | Revenue per day with transaction count |
+
+**Use Case:**
+- Revenue dashboard
+- Payment success monitoring
+- Provider performance comparison
+- Financial reporting
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+
+---
+
+### Get Content Analytics ⭐ **NEW**
+
+Get detailed content and post performance metrics.
+
+**Endpoint:** `GET /brands/:id/analytics/content`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "total_posts": 180,
+  "draft_posts": 30,
+  "approved_posts": 50,
+  "posted_posts": 100,
+  "failed_posts": 0,
+  "paused_posts": 0,
+  "total_plans": 6,
+  "completed_plans": 5,
+  "generating_plans": 0,
+  "queued_plans": 0,
+  "failed_plans": 1,
+  "ai_generated_posts": 150,
+  "manual_posts": 30,
+  "ai_percentage": 83.33,
+  "platform_distribution": {
+    "facebook": 100,
+    "instagram": 50,
+    "tiktok": 30
+  },
+  "theme_distribution": {
+    "product_highlights": 60,
+    "tips": 45,
+    "brand_story": 30,
+    "promotional": 15
+  },
+  "status_distribution": {
+    "draft": 30,
+    "approved": 50,
+    "posted": 100
+  },
+  "daily_posts": [
+    {"date": "2025-11-28", "count": 5},
+    {"date": "2025-11-29", "count": 8},
+    {"date": "2025-11-30", "count": 3},
+    {"date": "2025-12-01", "count": 10},
+    {"date": "2025-12-02", "count": 12},
+    {"date": "2025-12-03", "count": 7},
+    {"date": "2025-12-04", "count": 6}
+  ],
+  "period_start": "2025-11-28T00:00:00Z",
+  "period_end": "2025-12-04T14:00:00Z",
+  "generated_at": "2025-12-04T14:00:00Z"
+}
+```
+
+**Metrics Explained:**
+| Metric | Description |
+|--------|-------------|
+| `total_posts` | All posts for the brand |
+| `draft_posts` | Posts awaiting approval |
+| `approved_posts` | Posts approved, waiting to be posted |
+| `posted_posts` | Successfully published posts |
+| `ai_generated_posts` | Posts created by AI content plans |
+| `manual_posts` | Posts created manually |
+| `ai_percentage` | % of posts that are AI-generated |
+| `platform_distribution` | Posts by target platform |
+| `theme_distribution` | AI posts by content theme |
+| `daily_posts` | Posts created per day (7 days) |
+
+**Use Case:**
+- Content calendar overview
+- AI vs manual content ratio
+- Platform content distribution
+- Content plan performance
+
+**Errors:**
+- `400` - Invalid brand ID
+- `401` - Unauthorized
+- `404` - Brand not found
+
+---
+
+### Frontend Dashboard Example
+
+```javascript
+// Fetch all analytics for dashboard
+const fetchDashboardData = async (brandId = 'current') => {
+  const headers = { 'Authorization': `Bearer ${token}` };
+  
+  // Fetch all analytics in parallel
+  const [overview, conversations, payments, content] = await Promise.all([
+    fetch(`/api/v1/brands/${brandId}/analytics/overview`, { headers }).then(r => r.json()),
+    fetch(`/api/v1/brands/${brandId}/analytics/conversations`, { headers }).then(r => r.json()),
+    fetch(`/api/v1/brands/${brandId}/analytics/payments`, { headers }).then(r => r.json()),
+    fetch(`/api/v1/brands/${brandId}/analytics/content`, { headers }).then(r => r.json())
+  ]);
+  
+  return { overview, conversations, payments, content };
+};
+
+// Example: Display revenue chart
+const displayRevenueChart = (payments) => {
+  const chartData = payments.daily_revenue.map(d => ({
+    date: d.date,
+    revenue: d.revenue,
+    transactions: d.count
+  }));
+  
+  // Render chart with your favorite library (Chart.js, Recharts, etc.)
+  renderChart(chartData);
+};
+
+// Example: Display key metrics cards
+const displayMetricCards = (overview) => {
+  console.log(`💰 Total Revenue: ${overview.total_revenue.toLocaleString()} ${overview.currency}`);
+  console.log(`📦 Today Orders: ${overview.today_orders}`);
+  console.log(`💬 Active Chats: ${overview.active_conversations}`);
+  console.log(`📝 Posts: ${overview.total_posts} (${overview.posted_posts} published)`);
+};
+```
+
+---
+
 ## Error Codes
 
 All error responses follow this format:
@@ -4423,6 +4806,32 @@ const createPost = async (postData) => {
 
 ## 📝 Changelog
 
+### 📊 Version 2.8.0 - Analytics Dashboard
+
+**🎯 NEW FEATURE: Business Intelligence & Analytics Dashboard**
+
+**Analytics Endpoints:**
+- 📊 **Overview** - Dashboard summary with all key metrics
+- 💬 **Conversations** - AI chatbot performance metrics
+- 💰 **Payments** - Revenue and transaction analytics
+- 📝 **Content** - Posts and content plan metrics
+
+**New Endpoints:**
+- `GET /brands/:id/analytics/overview` - Dashboard summary
+- `GET /brands/:id/analytics/conversations` - Conversation metrics
+- `GET /brands/:id/analytics/payments` - Revenue metrics
+- `GET /brands/:id/analytics/content` - Content performance
+
+**Features:**
+- 📈 Real-time metrics calculation
+- 📅 7-day time series data
+- 🌍 Language distribution (Lao, Thai, English)
+- 💳 Payment provider breakdown
+- 🎯 Platform distribution
+- 📊 Daily trends for charts
+
+---
+
 ### 💳 Version 2.7.0 - Payment Integration (Phase 3)
 
 **🎯 MAJOR UPDATE: Phapay Payment Gateway Integration for Laos!**
@@ -4722,6 +5131,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-04  
-**Version:** 2.7.0 - Payment Integration (Phase 3)  
+**Version:** 2.8.0 - Analytics Dashboard  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Phapay payment integration for Laos! 💳 QR payments, webhooks, refunds & more! 🇱🇦💰
+**NEW:** Analytics Dashboard! 📊 Revenue charts, conversation metrics, content performance & more! 📈💰💬

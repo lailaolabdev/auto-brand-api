@@ -13,7 +13,7 @@
 1. [Authentication](#authentication)
 2. [User](#user)
 3. [Brands](#brands)
-4. [Assets](#assets)
+4. [Brand Logo](#brand-logo) ⭐ **SIMPLIFIED**
 5. [Products](#products)
 6. [Posts](#posts)
 7. [Content Plans (AI Marketing Consultant)](#content-plans)
@@ -293,14 +293,7 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
       "logo_url": "https://s3.amazonaws.com/...",
       "subscription_status": "trial",
       "created_at": "2025-11-27T14:05:00Z",
-      "updated_at": "2025-11-27T14:05:00Z",
-      "assets": [
-        {
-          "id": "asset-uuid",
-          "type": "logo",
-          "url": "https://s3.amazonaws.com/..."
-        }
-      ]
+      "updated_at": "2025-11-27T14:05:00Z"
     }
   ],
   "count": 1
@@ -355,7 +348,6 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
   "subscription_status": "trial",
   "created_at": "2025-11-27T14:05:00Z",
   "updated_at": "2025-11-27T14:05:00Z",
-  "assets": [...],
   "social_connections": [...]
 }
 ```
@@ -395,7 +387,6 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
   "logo_url": "https://s3.amazonaws.com/...",
   "subscription_status": "trial",
   "created_at": "2025-11-27T14:05:00Z",
-  "assets": [...],
   "social_connections": [...]
 }
 ```
@@ -559,9 +550,11 @@ if (response.status === 204) {
 ```
 
 **Cascade Deletion:**
-- All brand assets are deleted
+- Brand logo is removed (if set)
 - All social connections are removed
 - All posts are deleted
+- All products are deleted
+- All content plans are deleted
 - All payment transactions are preserved (for audit)
 
 **Errors:**
@@ -623,13 +616,31 @@ console.log(brand.name); // ✅ Direct access to selected brand
 
 ---
 
-## Assets
+## Brand Logo
 
-### Upload Asset
+### 📸 Brand Logo Management (Simplified)
 
-Upload a brand asset (logo or product photo).
+> ⚠️ **BREAKING CHANGE (v2.11.0):** The old Assets API has been **removed**. Use the new simplified Logo endpoints below. For product images, use the [Products API](#products) with `image_url` and `images` fields.
 
-**Endpoint:** `POST /brands/:id/assets`
+**Why the change?**
+- 🎯 **Clearer API** - Logo upload is separate from product images
+- 🚀 **Simpler** - No confusion between "assets" and "products"
+- ✅ **Product images** - Now stored directly on products (where they belong)
+
+| Old API (REMOVED) | New API |
+|-------------------|---------|
+| `POST /brands/:id/assets` (type=logo) | `POST /brands/:id/logo` |
+| `POST /brands/:id/assets` (type=product) | Use `POST /brands/:id/products` with `image_url` |
+| `GET /brands/:id/assets` | Logo: `GET /brands/:id` (check `logo_url`) |
+| `DELETE /brands/:id/assets/:id` | `DELETE /brands/:id/logo` |
+
+---
+
+### Upload Logo
+
+Upload or replace a brand's logo.
+
+**Endpoint:** `POST /brands/:id/logo`
 
 **Parameters:**
 - `:id` - Brand UUID or "current"
@@ -641,139 +652,73 @@ Content-Type: multipart/form-data
 ```
 
 **Form Data:**
-- `file` (file) - Image file (required, max 10MB)
-- `type` (string) - Asset type: "logo" or "product" (optional, default: "product")
+- `file` (file) - Image file (required, max 5MB)
 
 **Example using cURL:**
 ```bash
-curl -X POST http://localhost:8080/api/v1/brands/current/assets \
+curl -X POST http://localhost:8080/api/v1/brands/current/logo \
   -H "Authorization: Bearer YOUR_TOKEN" \
-  -F "file=@/path/to/image.jpg" \
-  -F "type=logo"
+  -F "file=@/path/to/logo.png"
 ```
 
-**Response:** `201 Created` ✨ **RETURNS RESOURCE DIRECTLY**
+**Response:** `200 OK`
 ```json
 {
-  "id": "asset-uuid",
-  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
-  "s3_key": "brands/550e8400.../logo/image.jpg",
-  "url": "https://s3.amazonaws.com/bucket/brands/550e8400.../logo/image.jpg",
-  "type": "logo",
-  "created_at": "2025-11-27T14:10:00Z",
-  "updated_at": "2025-11-27T14:10:00Z"
+  "message": "Logo uploaded successfully",
+  "logo_url": "https://s3.amazonaws.com/bucket/brands/brand-uuid/logo/logo.png",
+  "brand": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "name": "My Coffee Shop",
+    "industry": "Food & Beverage",
+    "tone": "friendly",
+    "logo_url": "https://s3.amazonaws.com/bucket/brands/brand-uuid/logo/logo.png",
+    "subscription_status": "trial",
+    "created_at": "2025-11-27T14:05:00Z",
+    "updated_at": "2025-12-05T10:30:00Z"
+  }
 }
 ```
 
 **Frontend access:**
 ```javascript
 const formData = new FormData();
-formData.append('file', file);
-formData.append('type', 'logo');
+formData.append('file', logoFile);
 
-const response = await fetch('/api/v1/brands/current/assets', {
+const response = await fetch('/api/v1/brands/current/logo', {
   method: 'POST',
+  headers: { 'Authorization': `Bearer ${token}` },
   body: formData
 });
-const asset = await response.json();
-console.log(asset.id, asset.url); // ✅ Direct access!
+const { logo_url, brand } = await response.json();
+console.log('New logo URL:', logo_url);
 ```
 
 **File Requirements:**
-- Max size: 10MB
+- Max size: 5MB
 - Supported formats: JPG, PNG, GIF, WebP
-- Type: "logo" or "product"
 
 **Behavior:**
-- If type is "logo", brand's `logo_url` is automatically updated
-- Files are stored in S3 with organized folder structure
+- Brand's `logo_url` is updated with new URL
+- Old logo is replaced (old file cleaned up from S3)
+- Files stored in S3: `brands/{brand_id}/logo/`
 
 **Errors:**
-- `400` - Invalid brand ID, no file, or file too large
+- `400` - No file uploaded, invalid brand ID, or file too large
 - `401` - Unauthorized
 - `404` - Brand not found
-- `500` - Failed to upload to S3 or save record
+- `500` - Failed to upload to S3 or update brand
+- `503` - S3 service not available
 
 ---
 
-### List Assets
+### Delete Logo
 
-Get all assets for a brand.
+Remove a brand's logo.
 
-**Endpoint:** `GET /brands/:id/assets`
-
-**Parameters:**
-- `:id` - Brand UUID or "current"
-
-**Query Parameters:**
-- `type` (optional) - Filter by type: "logo" or "product"
-
-**Examples:**
-```bash
-# Get all assets for current brand
-GET /brands/current/assets
-
-# Get only product photos
-GET /brands/current/assets?type=product
-
-# Get assets for specific brand
-GET /brands/550e8400-e29b-41d4-a716-446655440000/assets
-```
-
-**Headers:**
-```
-Authorization: Bearer YOUR_ACCESS_TOKEN
-```
-
-**Response:** `200 OK` ✨ **USES "data" KEY**
-```json
-{
-  "data": [
-    {
-      "id": "asset-uuid-1",
-      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
-      "s3_key": "brands/.../logo/logo.jpg",
-      "url": "https://s3.amazonaws.com/.../logo.jpg",
-      "type": "logo",
-      "created_at": "2025-11-27T14:10:00Z"
-    },
-    {
-      "id": "asset-uuid-2",
-      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
-      "s3_key": "brands/.../product/product1.jpg",
-      "url": "https://s3.amazonaws.com/.../product1.jpg",
-      "type": "product",
-      "created_at": "2025-11-27T14:15:00Z"
-    }
-  ],
-  "count": 2
-}
-```
-
-**Frontend access:**
-```javascript
-const response = await fetch('/api/v1/brands/current/assets');
-const { data, count } = await response.json();
-data.forEach(asset => console.log(asset.url)); // ✅ Iterate "data"
-```
-
-**Errors:**
-- `400` - Invalid brand ID
-- `401` - Unauthorized
-- `404` - Brand not found
-- `500` - Failed to fetch assets
-
----
-
-### Delete Asset
-
-Delete a brand asset.
-
-**Endpoint:** `DELETE /brands/:id/assets/:asset_id`
+**Endpoint:** `DELETE /brands/:id/logo`
 
 **Parameters:**
 - `:id` - Brand UUID or "current"
-- `:asset_id` - Asset UUID
 
 **Headers:**
 ```
@@ -784,24 +729,86 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
 
 **Frontend access:**
 ```javascript
-const response = await fetch(`/api/v1/brands/current/assets/${assetId}`, {
-  method: 'DELETE'
+const response = await fetch('/api/v1/brands/current/logo', {
+  method: 'DELETE',
+  headers: { 'Authorization': `Bearer ${token}` }
 });
 if (response.status === 204) {
-  console.log('✅ Asset deleted successfully');
+  console.log('✅ Logo deleted successfully');
 }
 ```
 
 **Behavior:**
-- File is deleted from S3
-- Database record is removed
-- If logo is deleted, brand's `logo_url` may need updating
+- Brand's `logo_url` is cleared (set to empty string)
+- S3 file is cleaned up
 
 **Errors:**
-- `400` - Invalid brand ID or asset ID
+- `400` - Invalid brand ID
 - `401` - Unauthorized
-- `404` - Brand or asset not found
-- `500` - Failed to delete asset
+- `404` - Brand not found or brand has no logo
+- `500` - Failed to delete logo
+
+---
+
+### Get Brand Logo
+
+To get the current logo URL, simply fetch the brand:
+
+```javascript
+// Get logo from brand object
+const response = await fetch('/api/v1/brands/current', {
+  headers: { 'Authorization': `Bearer ${token}` }
+});
+const brand = await response.json();
+console.log('Logo URL:', brand.logo_url); // May be empty string if no logo
+```
+
+---
+
+### Migration Guide (Assets → Logo + Products)
+
+**Before (Old Assets API):**
+```javascript
+// ❌ OLD - No longer works
+const formData = new FormData();
+formData.append('file', logoFile);
+formData.append('type', 'logo');
+await fetch('/api/v1/brands/current/assets', { method: 'POST', body: formData });
+
+// ❌ OLD - No longer works
+const formData = new FormData();
+formData.append('file', productImage);
+formData.append('type', 'product');
+await fetch('/api/v1/brands/current/assets', { method: 'POST', body: formData });
+```
+
+**After (New Simplified API):**
+```javascript
+// ✅ NEW - Upload logo
+const formData = new FormData();
+formData.append('file', logoFile);
+await fetch('/api/v1/brands/current/logo', { 
+  method: 'POST', 
+  headers: { 'Authorization': `Bearer ${token}` },
+  body: formData 
+});
+
+// ✅ NEW - Add product with image URL
+// (Upload image to S3 first or use external URL)
+await fetch('/api/v1/brands/current/products', {
+  method: 'POST',
+  headers: { 
+    'Authorization': `Bearer ${token}`,
+    'Content-Type': 'application/json'
+  },
+  body: JSON.stringify({
+    name: 'Caramel Latte',
+    price: 35000,
+    image_url: 'https://your-cdn.com/product.jpg',
+    images: ['https://cdn.com/img1.jpg', 'https://cdn.com/img2.jpg']
+  })
+});
+```
 
 ---
 
@@ -5837,9 +5844,10 @@ curl -X POST http://localhost:8080/api/v1/brands \
 curl http://localhost:8080/api/v1/brands/current \
   -H "Authorization: Bearer $TOKEN"
 
-# 7. List assets for current brand
-curl http://localhost:8080/api/v1/brands/current/assets \
-  -H "Authorization: Bearer $TOKEN"
+# 7. Upload logo for current brand
+curl -X POST http://localhost:8080/api/v1/brands/current/logo \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@/path/to/logo.png"
 
 # Response: { "data": [...], "count": 5 }
 # ✅ Use "data" key to iterate!
@@ -5976,16 +5984,20 @@ const createBrand = async (name) => {
   return brand;
 };
 
-// ✅ List Assets - Use "data" key
-const listAssets = async () => {
-  const response = await fetch('/api/v1/brands/current/assets', {
-    headers: { 'Authorization': `Bearer ${token}` }
+// ✅ Upload Logo - Simple file upload
+const uploadLogo = async (logoFile) => {
+  const formData = new FormData();
+  formData.append('file', logoFile);
+  
+  const response = await fetch('/api/v1/brands/current/logo', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}` },
+    body: formData
   });
   
-  const { data, count } = await response.json();
-  console.log(`Found ${count} assets`);
-  data.forEach(asset => console.log(asset.id, asset.url));
-  return data;
+  const { logo_url, brand } = await response.json();
+  console.log('Logo uploaded:', logo_url);
+  return brand;
 };
 
 // ✅ Delete Brand - Check status code
@@ -6416,7 +6428,7 @@ GET /content-plans/:id → 200 OK
 1. **Resource Creation (POST)** - Returns resource directly (no wrappers)
    - `POST /brands` → Returns brand with `id` directly accessible
    - `POST /posts` → Returns post with `id` directly accessible
-   - `POST /brands/:id/assets` → Returns asset with `id` directly accessible
+   - `POST /brands/:id/logo` → Returns updated brand with `logo_url`
 
 2. **Resource Updates (PUT/PATCH)** - Returns updated resource directly
    - `PUT /brands/:id` → Returns updated brand
@@ -6426,13 +6438,13 @@ GET /content-plans/:id → 200 OK
 3. **Resource Deletion (DELETE)** - Returns 204 No Content
    - `DELETE /brands/:id` → 204 (no body)
    - `DELETE /posts/:id` → 204 (no body)
-   - `DELETE /brands/:id/assets/:asset_id` → 204 (no body)
+   - `DELETE /brands/:id/logo` → 204 (no body)
    - `DELETE /brands/:id/social/:connection_id` → 204 (no body)
 
 4. **Collections (GET list)** - Uses `data` key consistently
    - `GET /brands` → `{ "data": [...], "count": N }`
    - `GET /posts` → `{ "data": [...], "count": N }`
-   - `GET /brands/:id/assets` → `{ "data": [...], "count": N }`
+   - `GET /brands/:id/products` → `{ "data": [...], "count": N }`
    - `GET /brands/:id/social` → `{ "data": [...], "count": N }`
 
 5. **Frontend Benefits**
@@ -6451,7 +6463,7 @@ GET /content-plans/:id → 200 OK
 
 ---
 
-**Last Updated:** 2025-12-04  
-**Version:** 2.10.0 - Conversation Management  
+**Last Updated:** 2025-12-05  
+**Version:** 2.11.0 - Simplified Logo API  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Conversation Management API! 💬 List, view, filter conversations & messages. Full chatbot conversation access! 📱
+**BREAKING:** Assets API removed! 🗑️ Use new simplified `POST /brands/:id/logo` for logos. Product images → Products API.

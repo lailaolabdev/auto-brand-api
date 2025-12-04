@@ -70,10 +70,10 @@ func Migrate() error {
 	log.Println("🔄 Running database migrations...")
 
 	// AutoMigrate all models
+	// Note: BrandAsset table removed - logos are stored directly in brand.logo_url
 	err := DB.AutoMigrate(
 		&models.User{},
 		&models.BrandProfile{},
-		&models.BrandAsset{},
 		&models.Product{},
 		&models.SocialConnection{},
 		&models.ContentPlan{},

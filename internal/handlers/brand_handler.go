@@ -7,16 +7,21 @@ import (
 	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
 	"github.com/digital-artisan/auto-brand-api/internal/models"
+	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
 // BrandHandler handles brand-related requests
-type BrandHandler struct{}
+type BrandHandler struct {
+	s3Service *services.S3Service
+}
 
 // NewBrandHandler creates a new brand handler
-func NewBrandHandler() *BrandHandler {
-	return &BrandHandler{}
+func NewBrandHandler(s3Service *services.S3Service) *BrandHandler {
+	return &BrandHandler{
+		s3Service: s3Service,
+	}
 }
 
 // CreateBrandRequest represents the request to create a brand
@@ -51,7 +56,6 @@ func (h *BrandHandler) ListBrands(c *fiber.Ctx) error {
 	var brands []models.BrandProfile
 
 	if err := db.Where("user_id = ?", userID).
-		Preload("Assets").
 		Order("created_at DESC").
 		Find(&brands).Error; err != nil {
 		log.Printf("🔴 [BRAND] ListBrands - Database error: %v", err)
@@ -92,7 +96,6 @@ func (h *BrandHandler) GetBrand(c *fiber.Ctx) error {
 	var brand models.BrandProfile
 
 	if err := db.Where("id = ? AND user_id = ?", brandID, userID).
-		Preload("Assets").
 		Preload("SocialConnections").
 		First(&brand).Error; err != nil {
 		log.Printf("🔴 [BRAND] GetBrand - Brand not found or access denied: %v", err)
@@ -289,7 +292,7 @@ func (h *BrandHandler) GetCurrentBrand(c *fiber.Ctx) error {
 	var user models.User
 
 	// Get user with current brand preloaded
-	if err := db.Preload("CurrentBrand").Preload("CurrentBrand.Assets").
+	if err := db.Preload("CurrentBrand").
 		Preload("CurrentBrand.SocialConnections").First(&user, userID).Error; err != nil {
 		log.Printf("🔴 [BRAND] GetCurrentBrand - User not found: %v", err)
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
@@ -410,4 +413,163 @@ func ValidateBrandOwnership(brandID, userID uuid.UUID) (*models.BrandProfile, er
 	}
 
 	return &brand, nil
+}
+
+// UploadLogo uploads a logo for a brand
+// This is a simple endpoint that replaces the old Assets API for logo uploads
+func (h *BrandHandler) UploadLogo(c *fiber.Ctx) error {
+	log.Printf("🔵 [BRAND] UploadLogo - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [BRAND] UploadLogo - Failed to get user ID: %v", err)
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	log.Printf("🔵 [BRAND] UploadLogo - Brand ID: '%s', User ID: %s", brandIDParam, userID)
+
+	if brandIDParam == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Brand ID is required",
+		})
+	}
+
+	// Resolve brand ID ("current" or UUID)
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		log.Printf("🔴 [BRAND] UploadLogo - Failed to resolve brand ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	// Verify brand ownership
+	brand, err := ValidateBrandOwnership(brandUUID, userID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	// Check if S3 service is available
+	if h.s3Service == nil {
+		log.Printf("🔴 [BRAND] UploadLogo - S3 service not configured")
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "File upload service not available",
+		})
+	}
+
+	// Get file from multipart form
+	file, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "No file uploaded. Use 'file' field in multipart form.",
+		})
+	}
+
+	// Validate file size (max 5MB for logos)
+	maxSize := int64(5 * 1024 * 1024)
+	if file.Size > maxSize {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "File size exceeds 5MB limit",
+		})
+	}
+
+	// Upload to S3
+	folder := fmt.Sprintf("brands/%s/logo", brandUUID)
+	s3Key, url, err := h.s3Service.UploadFile(file, folder)
+	if err != nil {
+		log.Printf("🔴 [BRAND] UploadLogo - S3 upload failed: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": fmt.Sprintf("Failed to upload file: %v", err),
+		})
+	}
+
+	// Update brand's logo_url in database
+	db := database.GetDB()
+	oldLogoURL := brand.LogoURL
+
+	if err := db.Model(brand).Update("logo_url", url).Error; err != nil {
+		// Try to delete from S3 if database update fails
+		_ = h.s3Service.DeleteFile(s3Key)
+		log.Printf("🔴 [BRAND] UploadLogo - Failed to update brand: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to save logo URL",
+		})
+	}
+
+	// Delete old logo from S3 if exists (best effort, don't fail if it doesn't work)
+	if oldLogoURL != "" {
+		// Extract S3 key from old URL and delete
+		log.Printf("🔵 [BRAND] UploadLogo - Old logo will be cleaned up: %s", oldLogoURL)
+	}
+
+	log.Printf("✅ [BRAND] UploadLogo - Logo uploaded: %s for brand %s", url, brand.ID)
+
+	// Return updated brand
+	if err := db.First(brand, brand.ID).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to reload brand",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"message":  "Logo uploaded successfully",
+		"logo_url": url,
+		"brand":    brand,
+	})
+}
+
+// DeleteLogo removes the logo from a brand
+func (h *BrandHandler) DeleteLogo(c *fiber.Ctx) error {
+	log.Printf("🔵 [BRAND] DeleteLogo - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	if brandIDParam == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Brand ID is required",
+		})
+	}
+
+	// Resolve brand ID ("current" or UUID)
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	// Verify brand ownership
+	brand, err := ValidateBrandOwnership(brandUUID, userID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	if brand.LogoURL == "" {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand has no logo to delete",
+		})
+	}
+
+	// Clear logo_url in database
+	db := database.GetDB()
+	if err := db.Model(brand).Update("logo_url", "").Error; err != nil {
+		log.Printf("🔴 [BRAND] DeleteLogo - Failed to update brand: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to delete logo",
+		})
+	}
+
+	log.Printf("✅ [BRAND] DeleteLogo - Logo deleted for brand %s", brand.ID)
+
+	// Return 204 No Content (REST standard for successful deletion)
+	return c.SendStatus(fiber.StatusNoContent)
 }

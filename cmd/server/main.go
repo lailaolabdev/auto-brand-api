@@ -279,8 +279,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 		cfg.Security.EnableRateLimiting,
 	)
 	userHandler := handlers.NewUserHandler()
-	brandHandler := handlers.NewBrandHandler()
-	assetHandler := handlers.NewAssetHandler(s3Service)
+	brandHandler := handlers.NewBrandHandler(s3Service) // S3 for logo uploads
 	productHandler := handlers.NewProductHandler()
 	postHandler := handlers.NewPostHandler()
 	socialHandler := handlers.NewSocialHandler(cfg.JWTSecret) // Using JWT secret for encryption
@@ -342,10 +341,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Put("/:id", brandHandler.UpdateBrand)
 	brands.Delete("/:id", brandHandler.DeleteBrand)
 
-	// Brand assets endpoints
-	brands.Post("/:id/assets", assetHandler.UploadAsset)
-	brands.Get("/:id/assets", assetHandler.ListAssets)
-	brands.Delete("/:id/assets/:asset_id", assetHandler.DeleteAsset)
+	// Brand logo upload (simple endpoint - replaces old Assets API)
+	brands.Post("/:id/logo", brandHandler.UploadLogo)
+	brands.Delete("/:id/logo", brandHandler.DeleteLogo)
 
 	// Product endpoints (product catalog management)
 	brands.Post("/:id/products", productHandler.CreateProduct) // Create product for brand

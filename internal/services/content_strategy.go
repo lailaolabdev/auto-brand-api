@@ -216,7 +216,6 @@ func (s *ContentStrategyService) generatePost(ctx context.Context, brand *models
 	// Build AI request with full context (brand, products, theme, goals)
 	aiReq := &ContentGenerationRequest{
 		Brand:    brand,
-		Assets:   []models.BrandAsset{}, // TODO: fetch brand assets if needed
 		Products: products,
 		Theme:    theme,
 		Goals:    goals,

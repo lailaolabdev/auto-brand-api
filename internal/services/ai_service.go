@@ -47,8 +47,7 @@ func NewAIService(apiKey string) (*AIService, error) {
 // ContentGenerationRequest represents a content generation request
 type ContentGenerationRequest struct {
 	Brand    *models.BrandProfile
-	Assets   []models.BrandAsset
-	Products []models.Product // ADDED: Product catalog for better content generation
+	Products []models.Product // Product catalog for better content generation
 	Theme    string           // e.g., "product_highlights", "brand_story"
 	Goals    []string         // e.g., ["increase_awareness", "drive_sales"]
 }
@@ -194,13 +193,13 @@ func (s *AIService) GenerateImage(ctx context.Context, description string) (stri
 // buildPrompt constructs a detailed prompt for Gemini with product integration
 func (s *AIService) buildPrompt(req *ContentGenerationRequest) string {
 	brand := req.Brand
-	assets := req.Assets
 	products := req.Products
 
-	assetCount := len(assets)
-	assetTypes := "no assets"
-	if assetCount > 0 {
-		assetTypes = fmt.Sprintf("%d assets", assetCount)
+	// Brand logo info
+	hasLogo := brand.LogoURL != ""
+	logoInfo := "no logo"
+	if hasLogo {
+		logoInfo = "brand logo available"
 	}
 
 	// Build product catalog information
@@ -256,7 +255,7 @@ BRAND INFORMATION:
 - Brand Name: %s
 - Industry: %s
 - Brand Tone: %s
-- Available Assets: %s
+- Visual Assets: %s
 - %s%s
 
 TASK:
@@ -281,7 +280,7 @@ Generate creative, on-brand content that will engage the target audience.`,
 		brand.Name,
 		brand.Industry,
 		brand.Tone,
-		assetTypes,
+		logoInfo,
 		productInfo,
 		themeContext,
 		brand.Tone,

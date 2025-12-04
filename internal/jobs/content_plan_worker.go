@@ -232,7 +232,6 @@ func (w *ContentPlanWorker) generateSinglePost(ctx context.Context, brand *model
 	// Build AI request
 	aiReq := &services.ContentGenerationRequest{
 		Brand:    brand,
-		Assets:   []models.BrandAsset{}, // Could fetch brand assets here
 		Products: products,
 		Theme:    theme,
 		Goals:    goals,

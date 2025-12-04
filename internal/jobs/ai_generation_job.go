@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"time"
 
@@ -106,10 +105,10 @@ func (j *AIGenerationJob) findBrandsNeedingContent() []models.BrandProfile {
 func (j *AIGenerationJob) generateContentForBrand(ctx context.Context, brand *models.BrandProfile) error {
 	db := database.GetDB()
 
-	// Load brand assets
-	var assets []models.BrandAsset
-	if err := db.Where("brand_id = ?", brand.ID).Find(&assets).Error; err != nil {
-		return fmt.Errorf("failed to load assets: %w", err)
+	// Load brand products for content context
+	var products []models.Product
+	if err := db.Where("brand_id = ? AND status = 'active'", brand.ID).Limit(10).Find(&products).Error; err != nil {
+		log.Printf("⚠️ [AI Gen Job] Could not load products (continuing without): %v", err)
 	}
 
 	// Generate 3 pieces of content
@@ -119,8 +118,8 @@ func (j *AIGenerationJob) generateContentForBrand(ctx context.Context, brand *mo
 	for i := 0; i < postsToGenerate; i++ {
 		// Generate content using AI
 		generatedContent, err := j.aiService.GenerateContent(ctx, &services.ContentGenerationRequest{
-			Brand:  brand,
-			Assets: assets,
+			Brand:    brand,
+			Products: products,
 		})
 
 		if err != nil {

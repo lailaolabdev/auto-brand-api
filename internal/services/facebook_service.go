@@ -415,3 +415,291 @@ type FacebookFrom struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 }
+
+// ====== OAuth Methods ======
+
+// BuildOAuthURL builds the Facebook OAuth authorization URL
+func (s *FacebookService) BuildOAuthURL(redirectURI, scopes, state string) string {
+	return fmt.Sprintf(
+		"https://www.facebook.com/%s/dialog/oauth?"+
+			"client_id=%s&"+
+			"redirect_uri=%s&"+
+			"state=%s&"+
+			"scope=%s&"+
+			"response_type=code",
+		s.graphAPIVersion,
+		s.appID,
+		redirectURI,
+		state,
+		scopes,
+	)
+}
+
+// ExchangeCodeForToken exchanges an authorization code for an access token
+func (s *FacebookService) ExchangeCodeForToken(ctx context.Context, code, redirectURI string) (*FacebookTokenResponse, error) {
+	log.Printf("🔵 [FACEBOOK] Exchanging code for token")
+
+	url := fmt.Sprintf(
+		"%s/oauth/access_token?"+
+			"client_id=%s&"+
+			"client_secret=%s&"+
+			"redirect_uri=%s&"+
+			"code=%s",
+		s.GraphAPIBaseURL(),
+		s.appID,
+		s.appSecret,
+		redirectURI,
+		code,
+	)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Token exchange failed: %s", string(body))
+		var errResp FacebookErrorResponse
+		if err := json.Unmarshal(body, &errResp); err == nil {
+			return nil, fmt.Errorf("facebook error: %s", errResp.Error.Message)
+		}
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var tokenResp FacebookTokenResponse
+	if err := json.Unmarshal(body, &tokenResp); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Token exchange successful, expires in: %d seconds", tokenResp.ExpiresIn)
+	return &tokenResp, nil
+}
+
+// GetLongLivedToken exchanges a short-lived token for a long-lived token
+func (s *FacebookService) GetLongLivedToken(ctx context.Context, shortLivedToken string) (*FacebookTokenResponse, error) {
+	log.Printf("🔵 [FACEBOOK] Exchanging for long-lived token")
+
+	url := fmt.Sprintf(
+		"%s/oauth/access_token?"+
+			"grant_type=fb_exchange_token&"+
+			"client_id=%s&"+
+			"client_secret=%s&"+
+			"fb_exchange_token=%s",
+		s.GraphAPIBaseURL(),
+		s.appID,
+		s.appSecret,
+		shortLivedToken,
+	)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Long-lived token exchange failed: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var tokenResp FacebookTokenResponse
+	if err := json.Unmarshal(body, &tokenResp); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Long-lived token obtained, expires in: %d seconds", tokenResp.ExpiresIn)
+	return &tokenResp, nil
+}
+
+// GetUserPages returns the list of Facebook Pages the user manages
+func (s *FacebookService) GetUserPages(ctx context.Context, userAccessToken string) (*FacebookPagesResponse, error) {
+	log.Printf("🔵 [FACEBOOK] Fetching user's pages")
+
+	url := fmt.Sprintf("%s/me/accounts?fields=id,name,access_token,category,picture,fan_count", s.GraphAPIBaseURL())
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", userAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Failed to get pages: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var pagesResp FacebookPagesResponse
+	if err := json.Unmarshal(body, &pagesResp); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Found %d pages", len(pagesResp.Data))
+	return &pagesResp, nil
+}
+
+// GetPageInfo gets information about a specific page
+func (s *FacebookService) GetPageInfo(ctx context.Context, pageAccessToken, pageID string) (*FacebookPageInfo, error) {
+	log.Printf("🔵 [FACEBOOK] Fetching page info for %s", pageID)
+
+	url := fmt.Sprintf("%s/%s?fields=id,name,category,picture,fan_count,link,about", s.GraphAPIBaseURL(), pageID)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Failed to get page info: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var pageInfo FacebookPageInfo
+	if err := json.Unmarshal(body, &pageInfo); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Got page info: %s", pageInfo.Name)
+	return &pageInfo, nil
+}
+
+// DebugToken validates and gets info about an access token
+func (s *FacebookService) DebugToken(ctx context.Context, token string) (*FacebookTokenDebugResponse, error) {
+	log.Printf("🔵 [FACEBOOK] Debugging token")
+
+	// We need an app access token to debug user tokens
+	appToken := fmt.Sprintf("%s|%s", s.appID, s.appSecret)
+
+	url := fmt.Sprintf("%s/debug_token?input_token=%s&access_token=%s",
+		s.GraphAPIBaseURL(), token, appToken)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Token debug failed: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var debugResp FacebookTokenDebugResponse
+	if err := json.Unmarshal(body, &debugResp); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Token debug: app_id=%s, is_valid=%v", debugResp.Data.AppID, debugResp.Data.IsValid)
+	return &debugResp, nil
+}
+
+// IsConfigured returns true if Facebook OAuth is configured
+func (s *FacebookService) IsConfigured() bool {
+	return s.appID != "" && s.appSecret != ""
+}
+
+// ====== OAuth Response Types ======
+
+// FacebookTokenResponse is the response from token exchange
+type FacebookTokenResponse struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int    `json:"expires_in"` // Seconds until expiry
+}
+
+// FacebookPagesResponse is the response from /me/accounts
+type FacebookPagesResponse struct {
+	Data   []FacebookPageInfo `json:"data"`
+	Paging *FacebookPaging    `json:"paging,omitempty"`
+}
+
+// FacebookPageInfo contains information about a Facebook Page
+type FacebookPageInfo struct {
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	AccessToken string           `json:"access_token,omitempty"` // Page access token (only in /me/accounts)
+	Category    string           `json:"category"`
+	Picture     *FacebookPicture `json:"picture,omitempty"`
+	FanCount    int              `json:"fan_count,omitempty"`
+	Link        string           `json:"link,omitempty"`
+	About       string           `json:"about,omitempty"`
+}
+
+// FacebookPicture is a profile picture
+type FacebookPicture struct {
+	Data struct {
+		URL string `json:"url"`
+	} `json:"data"`
+}
+
+// FacebookPaging for paginated responses
+type FacebookPaging struct {
+	Cursors struct {
+		Before string `json:"before"`
+		After  string `json:"after"`
+	} `json:"cursors"`
+	Next string `json:"next,omitempty"`
+}
+
+// FacebookErrorResponse is an error response from Facebook
+type FacebookErrorResponse struct {
+	Error struct {
+		Message   string `json:"message"`
+		Type      string `json:"type"`
+		Code      int    `json:"code"`
+		FBTraceID string `json:"fbtrace_id"`
+	} `json:"error"`
+}
+
+// FacebookTokenDebugResponse is the response from debug_token
+type FacebookTokenDebugResponse struct {
+	Data struct {
+		AppID       string   `json:"app_id"`
+		Type        string   `json:"type"`
+		Application string   `json:"application"`
+		ExpiresAt   int64    `json:"expires_at"`
+		IsValid     bool     `json:"is_valid"`
+		Scopes      []string `json:"scopes"`
+		UserID      string   `json:"user_id"`
+	} `json:"data"`
+}

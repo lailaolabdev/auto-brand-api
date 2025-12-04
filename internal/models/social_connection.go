@@ -14,10 +14,12 @@ import (
 type SocialConnection struct {
 	ID                uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	BrandID           uuid.UUID  `gorm:"type:uuid;not null;index" json:"brand_id"`
-	Platform          string     `gorm:"not null" json:"platform"` // facebook, tiktok
-	ProviderAccountID string     `gorm:"not null" json:"provider_account_id"`
-	EncryptedToken    []byte     `gorm:"type:bytea;not null" json:"-"` // AES-GCM encrypted OAuth token
-	TokenExpiry       *time.Time `json:"token_expiry"`
+	Platform          string     `gorm:"not null" json:"platform"`            // facebook, instagram, tiktok
+	ProviderAccountID string     `gorm:"not null" json:"provider_account_id"` // Page ID or User ID
+	AccountName       string     `json:"account_name"`                        // Display name (Page name or User name)
+	EncryptedToken    []byte     `gorm:"type:bytea;not null" json:"-"`        // AES-GCM encrypted OAuth token
+	TokenExpiry       *time.Time `json:"token_expiry"`                        // When the token expires
+	RefreshToken      []byte     `gorm:"type:bytea" json:"-"`                 // Encrypted refresh token (TikTok)
 	CreatedAt         time.Time  `json:"created_at"`
 	UpdatedAt         time.Time  `json:"updated_at"`
 

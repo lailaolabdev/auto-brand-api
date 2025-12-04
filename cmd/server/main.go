@@ -74,7 +74,24 @@ func main() {
 		cfg.Facebook.AppSecret,
 		cfg.Facebook.GraphAPIVersion,
 	)
-	log.Println("✅ Facebook service initialized")
+	if facebookService.IsConfigured() {
+		log.Println("✅ Facebook service initialized")
+	} else {
+		log.Println("⚠️ Facebook service not configured (set FACEBOOK_APP_ID and FACEBOOK_APP_SECRET)")
+	}
+
+	// Initialize TikTok service
+	tiktokService := services.NewTikTokService(
+		cfg.TikTok.ClientKey,
+		cfg.TikTok.ClientSecret,
+		cfg.TikTok.RedirectURI,
+		cfg.TikTok.Scopes,
+	)
+	if tiktokService.IsConfigured() {
+		log.Println("✅ TikTok service initialized")
+	} else {
+		log.Println("⚠️ TikTok service not configured (set TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET)")
+	}
 
 	// Initialize Conversation AI service (for chatbot)
 	var conversationAIService *services.ConversationAIService
@@ -224,7 +241,7 @@ func main() {
 	log.Println("✅ Notification worker started (3 goroutines)")
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, webhookQueueService, phapayService, notificationService, notificationQueueService)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, tiktokService, webhookQueueService, phapayService, notificationService, notificationQueueService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -249,7 +266,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, tiktokService *services.TikTokService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -282,7 +299,14 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brandHandler := handlers.NewBrandHandler(s3Service) // S3 for logo uploads
 	productHandler := handlers.NewProductHandler()
 	postHandler := handlers.NewPostHandler()
-	socialHandler := handlers.NewSocialHandler(cfg.JWTSecret) // Using JWT secret for encryption
+	socialHandler := handlers.NewSocialHandler(
+		cfg.JWTSecret, // Encryption key for tokens
+		facebookService,
+		tiktokService,
+		cfg.Facebook,
+		cfg.TikTok,
+		cfg.MobileAppScheme,
+	)
 	paymentHandler := handlers.NewPaymentHandler(phapayService)
 
 	// Content plan handler (AI-powered content strategy) - uses strategyService from main()
@@ -326,6 +350,12 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	webhooks.Get("/facebook", webhookHandler.VerifyFacebookWebhook)  // Facebook verification challenge
 	webhooks.Post("/facebook", webhookHandler.HandleFacebookWebhook) // Facebook events (messages, comments)
 
+	// OAuth Callbacks (public - these are redirected from Facebook/TikTok after user authorizes)
+	oauth := v1.Group("/oauth")
+	oauth.Get("/facebook/callback", socialHandler.HandleOAuthCallback)  // Facebook OAuth callback
+	oauth.Get("/instagram/callback", socialHandler.HandleOAuthCallback) // Instagram OAuth callback (same as Facebook)
+	oauth.Get("/tiktok/callback", socialHandler.HandleOAuthCallback)    // TikTok OAuth callback
+
 	// --- Protected Routes (require authentication) ---
 
 	// User context endpoint
@@ -355,11 +385,13 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	products.Put("/:product_id", productHandler.UpdateProduct)    // Update product
 	products.Delete("/:product_id", productHandler.DeleteProduct) // Delete product
 
-	// Social connection endpoints
-	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)
-	brands.Post("/:id/social/:platform/callback", socialHandler.HandleCallback)
-	brands.Get("/:id/social", socialHandler.ListConnections)
-	brands.Delete("/:id/social/:connection_id", socialHandler.DisconnectAccount)
+	// Social connection endpoints (OAuth flow)
+	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)           // Step 1: Get OAuth URL
+	brands.Post("/:id/social/:platform/callback", socialHandler.HandleCallback)        // Step 2 (alt): Mobile sends code
+	brands.Get("/:id/social/:platform/pages", socialHandler.GetFacebookPages)          // List Facebook pages (optional)
+	brands.Get("/:id/social", socialHandler.ListConnections)                           // List all connections
+	brands.Delete("/:id/social/:connection_id", socialHandler.DisconnectAccount)       // Disconnect account
+	brands.Post("/:id/social/:connection_id/refresh", socialHandler.RefreshConnection) // Refresh expired token
 
 	// Content plan endpoints (AI-powered content strategy)
 	brands.Post("/:id/content-plan", contentPlanHandler.CreateContentPlan) // Create AI content plan

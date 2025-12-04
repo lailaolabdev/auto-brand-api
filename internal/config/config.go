@@ -43,8 +43,14 @@ type Config struct {
 	// Facebook/Meta Integration
 	Facebook FacebookConfig
 
+	// TikTok Integration
+	TikTok TikTokConfig
+
 	// Firebase Cloud Messaging (Push Notifications)
 	FCM FCMConfig
+
+	// Mobile App Deep Links
+	MobileAppScheme string // e.g., "myapp" for myapp://oauth-callback
 
 	// Security Settings
 	Security SecurityConfig
@@ -56,6 +62,16 @@ type FacebookConfig struct {
 	AppSecret          string // Facebook App Secret
 	WebhookVerifyToken string // Token for webhook verification
 	GraphAPIVersion    string // e.g., "v18.0"
+	RedirectURI        string // OAuth callback URL (e.g., https://api.example.com/api/v1/oauth/facebook/callback)
+	Scopes             string // OAuth scopes (e.g., pages_manage_posts,pages_read_engagement)
+}
+
+// TikTokConfig holds TikTok API configuration
+type TikTokConfig struct {
+	ClientKey    string // TikTok Client Key (App ID)
+	ClientSecret string // TikTok Client Secret
+	RedirectURI  string // OAuth callback URL
+	Scopes       string // OAuth scopes (e.g., user.info.basic,video.upload)
 }
 
 // PhapayConfig holds Phapay payment gateway configuration (Laos)
@@ -131,7 +147,18 @@ func Load() (*Config, error) {
 			AppSecret:          getEnv("FACEBOOK_APP_SECRET", ""),
 			WebhookVerifyToken: getEnv("FACEBOOK_WEBHOOK_VERIFY_TOKEN", ""),
 			GraphAPIVersion:    getEnv("FACEBOOK_GRAPH_API_VERSION", "v18.0"),
+			RedirectURI:        getEnv("FACEBOOK_REDIRECT_URI", ""),
+			Scopes:             getEnv("FACEBOOK_SCOPES", "pages_manage_posts,pages_read_engagement,pages_show_list,business_management"),
 		},
+
+		TikTok: TikTokConfig{
+			ClientKey:    getEnv("TIKTOK_CLIENT_KEY", ""),
+			ClientSecret: getEnv("TIKTOK_CLIENT_SECRET", ""),
+			RedirectURI:  getEnv("TIKTOK_REDIRECT_URI", ""),
+			Scopes:       getEnv("TIKTOK_SCOPES", "user.info.basic,video.upload,video.publish"),
+		},
+
+		MobileAppScheme: getEnv("MOBILE_APP_SCHEME", "autobrand"),
 
 		FCM: FCMConfig{
 			ServerKey:          getEnv("FCM_SERVER_KEY", ""),

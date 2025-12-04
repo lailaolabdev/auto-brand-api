@@ -2812,15 +2812,68 @@ const getStats = async (planId) => {
 
 ## Social Connections
 
-### Get OAuth Connect URL
+### 🔗 OAuth Connection Flow (v2.12.0)
 
-Get OAuth URL to connect social media account.
+Connect your brand to Facebook, Instagram, or TikTok for automated posting and AI chatbot.
+
+> ⚠️ **UPDATED:** Real OAuth implementation with proper token exchange, state validation, and mobile app deep links.
+
+**Supported Platforms:**
+| Platform | OAuth | AI Chatbot | Auto Posting |
+|----------|-------|------------|--------------|
+| Facebook | ✅ | ✅ | ✅ |
+| Instagram | ✅ | ✅ | ✅ |
+| TikTok | ✅ | ⏳ Coming | ✅ |
+
+---
+
+### Complete OAuth Flow
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│  MOBILE APP FLOW                                                    │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  1. User taps "Connect Facebook" button                             │
+│            ↓                                                        │
+│  2. App calls: GET /brands/current/social/facebook/connect          │
+│            ↓                                                        │
+│  3. API returns OAuth URL with state token                          │
+│     {                                                               │
+│       "url": "https://facebook.com/v18.0/dialog/oauth?...",         │
+│       "state": "abc123...",                                         │
+│       "platform": "facebook"                                        │
+│     }                                                               │
+│            ↓                                                        │
+│  4. App opens URL in browser/WebView                                │
+│            ↓                                                        │
+│  5. User logs into Facebook, authorizes app                         │
+│            ↓                                                        │
+│  6. Facebook redirects to:                                          │
+│     https://your-api.com/api/v1/oauth/facebook/callback?code=XYZ    │
+│            ↓                                                        │
+│  7. Backend exchanges code for access token (automatic)             │
+│            ↓                                                        │
+│  8. Backend stores encrypted token, creates connection              │
+│            ↓                                                        │
+│  9. Backend redirects to: myapp://oauth-callback?status=success     │
+│            ↓                                                        │
+│  10. App handles deep link, shows "Connected" ✅                    │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### Step 1: Get OAuth Connect URL
+
+Get the OAuth authorization URL to redirect the user.
 
 **Endpoint:** `GET /brands/:id/social/:platform/connect`
 
 **Parameters:**
 - `:id` - Brand UUID or "current"
-- `:platform` - "facebook", "instagram", or "tiktok"
+- `:platform` - `facebook`, `instagram`, or `tiktok`
 
 **Headers:**
 ```
@@ -2830,37 +2883,74 @@ Authorization: Bearer YOUR_ACCESS_TOKEN
 **Response:** `200 OK`
 ```json
 {
-  "url": "https://www.facebook.com/v12.0/dialog/oauth?client_id=...&redirect_uri=...",
+  "url": "https://www.facebook.com/v18.0/dialog/oauth?client_id=123456&redirect_uri=https://api.example.com/api/v1/oauth/facebook/callback&state=abc123-def456&scope=pages_manage_posts,pages_read_engagement,pages_show_list&response_type=code",
+  "state": "abc123-def456-789",
   "platform": "facebook",
-  "state": "encrypted-state-token",
-  "message": "Complete authentication in the browser"
+  "message": "Complete authentication in the browser. You will be redirected back to the app."
 }
 ```
 
-**Usage:**
-1. Get connect URL from this endpoint
-2. Redirect user to `url` in browser
-3. User authorizes your app on platform
-4. Platform redirects to your callback URL
-5. Call callback endpoint with received code
+**Frontend Implementation:**
+```dart
+// Flutter Example
+Future<void> connectFacebook() async {
+  final response = await api.get('/brands/current/social/facebook/connect');
+  final oauthUrl = response.data['url'];
+  
+  // Open in browser - user will be redirected back to app after auth
+  await launchUrl(Uri.parse(oauthUrl), mode: LaunchMode.externalApplication);
+}
+```
+
+```javascript
+// React Native / JavaScript
+const connectFacebook = async () => {
+  const { data } = await api.get('/brands/current/social/facebook/connect');
+  
+  // Open OAuth URL in browser
+  await Linking.openURL(data.url);
+  
+  // App will receive deep link: myapp://oauth-callback?status=success&connection_id=...
+};
+```
 
 **Errors:**
-- `400` - Invalid brand ID or platform
+- `400` - Invalid brand ID or unsupported platform
 - `401` - Unauthorized
 - `404` - Brand not found
-- `500` - Failed to generate URL
+- `503` - OAuth not configured (contact admin)
 
 ---
 
-### Handle OAuth Callback
+### Step 2: OAuth Callback (Automatic)
 
-Handle OAuth callback after user authorization.
+> 📝 This is handled **automatically** by the backend. The user is redirected here by Facebook/TikTok after authorization.
+
+**Public Endpoint:** `GET /api/v1/oauth/:platform/callback`
+
+**Query Parameters (from OAuth provider):**
+- `code` - Authorization code
+- `state` - State token for CSRF protection
+- `error` - Error code if authorization failed
+- `error_description` - Error description
+
+**Success Flow:**
+1. Backend validates state token (CSRF protection)
+2. Backend exchanges code for access token
+3. Backend gets Facebook Pages or TikTok user info
+4. Backend stores encrypted token
+5. Backend redirects to: `myapp://oauth-callback?status=success&platform=facebook&connection_id=uuid`
+
+**Error Flow:**
+- Redirects to: `myapp://oauth-callback?status=error&platform=facebook&error=User%20cancelled`
+
+---
+
+### Step 2 (Alternative): Mobile Callback
+
+If your mobile app receives the OAuth callback directly (custom URL scheme), use this endpoint:
 
 **Endpoint:** `POST /brands/:id/social/:platform/callback`
-
-**Parameters:**
-- `:id` - Brand UUID or "current"
-- `:platform` - "facebook", "instagram", or "tiktok"
 
 **Headers:**
 ```
@@ -2871,47 +2961,24 @@ Content-Type: application/json
 **Request:**
 ```json
 {
-  "brand_id": "550e8400-e29b-41d4-a716-446655440000",
-  "code": "authorization-code-from-platform",
-  "state": "state-token-from-connect-url",
-  "provider_account_id": "facebook-page-id",
-  "provider_account_name": "My Coffee Shop Page",
-  "access_token": "platform-access-token"
+  "code": "authorization-code-from-redirect",
+  "state": "state-token-from-step-1"
 }
 ```
 
-**Response:** `200 OK` ✨ **RETURNS RESOURCE DIRECTLY**
+**Response:** `200 OK`
 ```json
 {
   "id": "connection-uuid",
   "brand_id": "550e8400-e29b-41d4-a716-446655440000",
   "platform": "facebook",
-  "provider_account_id": "facebook-page-id",
-  "provider_account_name": "My Coffee Shop Page",
-  "connected_at": "2025-11-27T14:30:00Z"
+  "provider_account_id": "page-id-12345",
+  "account_name": "My Coffee Shop",
+  "status": "connected",
+  "token_expires_at": "2026-02-01T00:00:00Z",
+  "created_at": "2025-12-05T10:30:00Z"
 }
 ```
-
-**Frontend access:**
-```javascript
-const response = await fetch('/api/v1/brands/current/social/facebook/callback', {
-  method: 'POST',
-  body: JSON.stringify(callbackData)
-});
-const connection = await response.json();
-console.log(connection.id); // ✅ Direct access!
-```
-
-**Behavior:**
-- Exchanges code for access token
-- Stores encrypted token securely
-- Links social account to brand
-
-**Errors:**
-- `400` - Invalid code or state
-- `401` - Unauthorized
-- `404` - Brand not found
-- `500` - Failed to connect account
 
 ---
 
@@ -2929,53 +2996,59 @@ Get all social media connections for a brand.
 Authorization: Bearer YOUR_ACCESS_TOKEN
 ```
 
-**Response:** `200 OK` ✨ **USES "data" KEY**
+**Response:** `200 OK`
 ```json
 {
   "data": [
     {
-      "id": "connection-uuid-1",
-      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
+      "id": "conn-uuid-1",
+      "brand_id": "brand-uuid",
       "platform": "facebook",
-      "provider_account_id": "facebook-page-id",
-      "provider_account_name": "My Coffee Shop Page",
-      "connected_at": "2025-11-27T14:30:00Z"
+      "provider_account_id": "page-12345",
+      "account_name": "My Coffee Shop",
+      "status": "connected",
+      "token_expires_at": "2026-02-01T00:00:00Z",
+      "created_at": "2025-12-05T10:30:00Z",
+      "updated_at": "2025-12-05T10:30:00Z"
     },
     {
-      "id": "connection-uuid-2",
-      "brand_id": "550e8400-e29b-41d4-a716-446655440000",
-      "platform": "instagram",
-      "provider_account_id": "instagram-account-id",
-      "provider_account_name": "@mycoffeeshop",
-      "connected_at": "2025-11-27T14:35:00Z"
+      "id": "conn-uuid-2",
+      "brand_id": "brand-uuid",
+      "platform": "tiktok",
+      "provider_account_id": "user-67890",
+      "account_name": "@mycoffeeshop",
+      "status": "connected",
+      "token_expires_at": "2025-12-12T10:30:00Z",
+      "created_at": "2025-12-05T11:00:00Z",
+      "updated_at": "2025-12-05T11:00:00Z"
     }
   ],
   "count": 2
 }
 ```
 
-**Frontend access:**
+**Connection Status:**
+- `connected` - Token is valid, can post
+- `expired` - Token expired, needs re-authentication
+
+**Frontend Implementation:**
 ```javascript
-const response = await fetch('/api/v1/brands/current/social');
-const { data, count } = await response.json();
-data.forEach(conn => console.log(conn.platform, conn.provider_account_name));
+const { data: connections } = await api.get('/brands/current/social');
+
+connections.data.forEach(conn => {
+  console.log(`${conn.platform}: ${conn.account_name} (${conn.status})`);
+  
+  if (conn.status === 'expired') {
+    // Show "Reconnect" button
+  }
+});
 ```
-
-**Security:**
-- Access tokens are NOT returned (kept encrypted in DB)
-- Only metadata is shown
-
-**Errors:**
-- `400` - Invalid brand ID
-- `401` - Unauthorized
-- `404` - Brand not found
-- `500` - Failed to fetch connections
 
 ---
 
 ### Disconnect Social Account
 
-Remove social media connection.
+Remove a social media connection.
 
 **Endpoint:** `DELETE /brands/:id/social/:connection_id`
 
@@ -2988,22 +3061,106 @@ Remove social media connection.
 Authorization: Bearer YOUR_ACCESS_TOKEN
 ```
 
-**Response:** `204 No Content` ✨ **NO BODY (REST STANDARD)**
+**Response:** `204 No Content`
 
-**Frontend access:**
+**Frontend:**
 ```javascript
-const response = await fetch(`/api/v1/brands/current/social/${connectionId}`, {
-  method: 'DELETE'
-});
-if (response.status === 204) {
-  console.log('✅ Social account disconnected successfully');
+await api.delete(`/brands/current/social/${connectionId}`);
+// Connection removed, refresh list
+```
+
+---
+
+### Refresh Expired Connection
+
+Refresh an expired OAuth token.
+
+**Endpoint:** `POST /brands/:id/social/:connection_id/refresh`
+
+**Response:** `200 OK`
+```json
+{
+  "message": "Please re-authenticate to refresh the connection",
+  "connect_url": "/api/v1/brands/current/social/facebook/connect"
 }
 ```
 
-**Behavior:**
-- Removes connection from database
-- Encrypted token is deleted
-- Future posts cannot be published to this account
+> 💡 Facebook Page tokens (from long-lived user tokens) don't expire. TikTok tokens need periodic refresh.
+
+---
+
+### Environment Variables Required
+
+```bash
+# Facebook/Meta
+FACEBOOK_APP_ID=your_facebook_app_id
+FACEBOOK_APP_SECRET=your_facebook_app_secret
+FACEBOOK_REDIRECT_URI=https://your-api.com/api/v1/oauth/facebook/callback
+FACEBOOK_SCOPES=pages_manage_posts,pages_read_engagement,pages_show_list,business_management
+
+# TikTok
+TIKTOK_CLIENT_KEY=your_tiktok_client_key
+TIKTOK_CLIENT_SECRET=your_tiktok_client_secret
+TIKTOK_REDIRECT_URI=https://your-api.com/api/v1/oauth/tiktok/callback
+TIKTOK_SCOPES=user.info.basic,video.upload,video.publish
+
+# Mobile App Deep Link Scheme
+MOBILE_APP_SCHEME=autobrand
+```
+
+---
+
+### Handle Deep Links (Mobile App)
+
+After OAuth, the backend redirects to your app using a custom URL scheme:
+
+**Success:**
+```
+myapp://oauth-callback?status=success&platform=facebook&connection_id=uuid
+```
+
+**Error:**
+```
+myapp://oauth-callback?status=error&platform=facebook&error=User+cancelled
+```
+
+**Flutter Implementation:**
+```dart
+// main.dart - Handle deep links
+void _handleDeepLink(Uri uri) {
+  if (uri.path == '/oauth-callback') {
+    final status = uri.queryParameters['status'];
+    final platform = uri.queryParameters['platform'];
+    
+    if (status == 'success') {
+      final connectionId = uri.queryParameters['connection_id'];
+      showSnackBar('$platform connected successfully!');
+      refreshConnections();
+    } else {
+      final error = uri.queryParameters['error'];
+      showSnackBar('Connection failed: $error');
+    }
+  }
+}
+```
+
+---
+
+### Security Notes
+
+1. **State Token (CSRF Protection)**
+   - Generated and stored in Redis (10-minute TTL)
+   - One-time use (deleted after validation)
+   - Prevents cross-site request forgery
+
+2. **Token Encryption**
+   - OAuth tokens encrypted with AES-256-GCM
+   - Encryption key: JWT_SECRET (32 bytes)
+   - Tokens never returned in API responses
+
+3. **Token Expiry**
+   - Facebook Page tokens: Never expire (if from long-lived user token)
+   - TikTok tokens: Expire in 24 hours (refresh token: 365 days)
 
 **Errors:**
 - `400` - Invalid brand or connection ID
@@ -6464,6 +6621,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-05  
-**Version:** 2.11.0 - Simplified Logo API  
+**Version:** 2.12.0 - Real OAuth Implementation  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**BREAKING:** Assets API removed! 🗑️ Use new simplified `POST /brands/:id/logo` for logos. Product images → Products API.
+**NEW:** Complete OAuth flow for Facebook, Instagram & TikTok! 🔗 Real token exchange, CSRF protection, mobile deep links.

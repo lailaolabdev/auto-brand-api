@@ -1,10 +1,12 @@
 # Digital Artisan API Documentation
 
-**Version:** 2.0.0  
+**Version:** 2.14.0  
 **Base URL:** `http://localhost:8080/api/v1` (Development)  
 **Production URL:** `https://your-domain.com/api/v1`
 
 **🎯 REST API Standard:** This API follows industry-standard REST patterns used by Stripe, GitHub, and Shopify.
+
+> 📱 **v2.14.0 Highlights:** Multi-Page Social Connection! Connect multiple Facebook Pages + linked Instagram accounts with per-page AI Chatbot and Auto Posting settings.
 
 ---
 
@@ -13,13 +15,13 @@
 1. [Authentication](#authentication)
 2. [User](#user)
 3. [Brands](#brands)
-4. [Brand Logo](#brand-logo) ⭐ **SIMPLIFIED**
+4. [Brand Logo](#brand-logo)
 5. [Products](#products)
 6. [Posts](#posts)
 7. [Content Plans (AI Marketing Consultant)](#content-plans)
-8. [Social Connections](#social-connections)
+8. [Social Connections](#social-connections) ⭐ **MULTI-PAGE SUPPORT**
 9. [AI Chatbot & Webhooks](#ai-chatbot--webhooks)
-10. [Conversations](#conversations) ⭐ **NEW**
+10. [Conversations](#conversations)
 11. [Orders (E-Commerce)](#orders-e-commerce)
 12. [Payments](#payments)
 13. [Analytics Dashboard](#analytics-dashboard)
@@ -3589,6 +3591,232 @@ void _handleDeepLink(Uri uri) {
 
 ---
 
+### 📱 Frontend Implementation Notes
+
+#### Complete User Flow
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    Connect Accounts Screen                   │
+│                                                             │
+│  [Facebook - Not Connected] ──────► Click "Connect"         │
+│                                           │                 │
+└───────────────────────────────────────────┼─────────────────┘
+                                            │
+                                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    Facebook SDK Login                        │
+│                                                             │
+│  • Request permissions:                                     │
+│    - pages_show_list                                        │
+│    - pages_messaging                                        │
+│    - pages_manage_posts                                     │
+│    - instagram_basic                                        │
+│    - instagram_manage_messages                              │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│              POST /social/facebook/available-pages          │
+│                                                             │
+│  Send: { access_token: "..." }                              │
+│  Receive: List of pages with Instagram accounts             │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│                   Page Selection Screen                      │
+│                                                             │
+│  ☑️ GlowAuar                    ☑️ Include Instagram        │
+│     Beauty, cosmetic               @glowauar_official       │
+│                                                             │
+│  ☑️ GlowAura Extra Skin         ☑️ Include Instagram        │
+│     Beauty, cosmetic               @glowaura_extraskin      │
+│                                                             │
+│  ☐ Restaurant 2020              ☐ No Instagram linked       │
+│     Restaurant                                              │
+│                                                             │
+│              [Connect 2 Pages + 2 Instagram]                │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│                POST /social/connect-pages                    │
+│                                                             │
+│  Send: {                                                    │
+│    access_token: "...",                                     │
+│    pages: [                                                 │
+│      { page_id: "667910949745335", connect_instagram: true },│
+│      { page_id: "705965905928059", connect_instagram: true } │
+│    ]                                                        │
+│  }                                                          │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+                                            │
+                                            ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      Success Screen                          │
+│                                                             │
+│  ✅ Connected Successfully!                                 │
+│                                                             │
+│  • 2 Facebook Pages connected                               │
+│  • 2 Instagram accounts connected                           │
+│                                                             │
+│  AI Chatbot is now active on all pages!                     │
+│                                                             │
+│              [Manage Pages]    [Done]                       │
+│                                                             │
+└─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 🔐 Facebook Permissions Required
+
+Update Facebook SDK permissions request for full functionality:
+
+```dart
+final result = await FacebookAuth.instance.login(
+  permissions: [
+    // Core permissions
+    'pages_show_list',           // List user's pages
+    'pages_messaging',           // Messenger conversations
+    'pages_manage_posts',        // Create/manage posts
+    'pages_read_engagement',     // Read comments, reactions
+    'pages_manage_engagement',   // Reply to comments
+    
+    // Instagram permissions
+    'instagram_basic',           // Basic Instagram info
+    'instagram_manage_messages', // Instagram DMs
+    'instagram_content_publish', // Post to Instagram
+    'instagram_manage_comments', // Reply to IG comments
+  ],
+);
+```
+
+---
+
+### 📊 Database Schema: social_connections
+
+```sql
+CREATE TABLE social_connections (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id UUID NOT NULL REFERENCES brands(id),
+  platform VARCHAR(20) NOT NULL, -- 'facebook', 'instagram', 'tiktok'
+  provider_account_id VARCHAR(100) NOT NULL, -- Page ID or User ID
+  account_name VARCHAR(255) NOT NULL,
+  picture_url TEXT,
+  category VARCHAR(100),
+  
+  -- For Instagram linked to Facebook
+  linked_facebook_connection_id UUID REFERENCES social_connections(id),
+  
+  -- Token management
+  encrypted_token BYTEA NOT NULL, -- AES-256-GCM encrypted
+  token_expiry TIMESTAMP,
+  
+  -- Settings (default ON)
+  ai_enabled BOOLEAN DEFAULT true,
+  auto_post_enabled BOOLEAN DEFAULT true,
+  
+  -- Status
+  status VARCHAR(20) DEFAULT 'connected', -- connected, token_expired, error
+  webhook_subscription_id VARCHAR(100),
+  
+  -- Metrics
+  followers_count INTEGER DEFAULT 0,
+  
+  -- Timestamps
+  created_at TIMESTAMP DEFAULT NOW(),
+  updated_at TIMESTAMP DEFAULT NOW(),
+  last_activity_at TIMESTAMP,
+  
+  -- Constraints
+  UNIQUE(brand_id, platform, provider_account_id)
+);
+
+-- Indexes for fast lookups
+CREATE INDEX idx_social_connections_brand ON social_connections(brand_id);
+CREATE INDEX idx_social_connections_platform ON social_connections(platform);
+CREATE INDEX idx_social_connections_status ON social_connections(status);
+CREATE INDEX idx_social_connections_linked_fb ON social_connections(linked_facebook_connection_id) 
+  WHERE linked_facebook_connection_id IS NOT NULL;
+```
+
+---
+
+### 🔄 Webhook Routing
+
+When a webhook is received, the backend routes messages based on `page_id`:
+
+```json
+// Facebook Webhook Payload
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "667910949745335",  // page_id - use this to find brand
+      "messaging": [
+        {
+          "sender": { "id": "user_id" },
+          "message": { "text": "Hello!" }
+        }
+      ]
+    }
+  ]
+}
+```
+
+**Webhook Subscriptions per Page:**
+- `messages` - Messenger conversations
+- `feed` - Comments on posts
+- `mention` - Page mentions
+
+**Instagram Webhooks (if connected):**
+- `messages` - Instagram DMs
+- `comments` - Post comments
+- `mentions` - Story/post mentions
+
+---
+
+### 📋 API Endpoints Summary
+
+| Priority | Endpoint | Description |
+|----------|----------|-------------|
+| 🔴 High | `POST /social/facebook/available-pages` | Get available pages after SDK login |
+| 🔴 High | `POST /social/connect-pages` | Connect selected pages |
+| 🔴 High | `GET /social/pages` | List connected pages |
+| 🟡 Medium | `GET /social/pages/:id` | Get single page details |
+| 🟡 Medium | `PATCH /social/pages/:id` | Update AI/auto-post settings |
+| 🟡 Medium | `DELETE /social/pages/:id` | Disconnect page |
+| 🟡 Medium | `POST /social/pages/:id/reconnect` | Refresh expired token |
+| 🟢 Low | `PATCH /social/pages/bulk-update` | Bulk update settings |
+
+---
+
+### ⚠️ Important Implementation Notes
+
+1. **Token Storage**: All OAuth tokens are encrypted with AES-256-GCM before storage
+
+2. **Token Lifecycle**: 
+   - Facebook Page tokens (from long-lived user tokens) are permanent
+   - TikTok tokens expire in 24 hours but have 365-day refresh tokens
+
+3. **Multi-tenant Protection**: A page can only be connected to ONE brand at a time
+
+4. **Error Handling**: Handle cases where:
+   - User revokes page access
+   - Page is deleted
+   - Token expires
+   - Rate limits are hit
+
+5. **Rate Limiting**: Facebook API has rate limits - implement proper queuing for high-volume operations
+
+---
+
 ## AI Chatbot & Webhooks
 
 ### 🤖 AI-Powered Sales Assistant
@@ -6611,6 +6839,46 @@ const createPost = async (postData) => {
 ---
 
 ## 📝 Changelog
+
+### 📱 Version 2.14.0 - Multi-Page Social Connection
+
+**🎯 NEW FEATURE: Connect Multiple Facebook Pages & Instagram Accounts**
+
+Complete multi-page social connection system! Users can now connect multiple Facebook Pages and their linked Instagram Business accounts, with per-page AI Chatbot and Auto Posting settings.
+
+**New Endpoints:**
+- `POST /brands/:id/social/facebook/available-pages` - Get available pages after SDK login
+- `POST /brands/:id/social/connect-pages` - Connect multiple pages at once
+- `GET /brands/:id/social/pages` - List all connected pages with status
+- `GET /brands/:id/social/pages/:id` - Get single page details
+- `PATCH /brands/:id/social/pages/:id` - Update AI/auto-post settings per page
+- `DELETE /brands/:id/social/pages/:id` - Disconnect page (optionally with linked Instagram)
+- `POST /brands/:id/social/pages/:id/reconnect` - Refresh expired token
+- `PATCH /brands/:id/social/pages/bulk-update` - Bulk update settings
+
+**Features:**
+- 📄 **Multi-Page Support** - Connect unlimited Facebook Pages per brand
+- 📸 **Instagram Linking** - Auto-detect and connect linked Instagram Business accounts
+- ⚙️ **Per-Page Settings** - Enable/disable AI Chatbot and Auto Posting per page
+- 🔗 **Page Status Tracking** - Monitor token expiry and connection health
+- 🔄 **Token Refresh** - Easy reconnection when tokens expire
+- 📊 **Connection Summary** - Dashboard-ready statistics
+
+**Page Selection Flow:**
+```
+1. User logs in with Facebook SDK
+2. Call /available-pages → Get list with Instagram accounts
+3. Show page selection UI with checkboxes
+4. Call /connect-pages → Connect selected pages
+5. ✅ All pages active with AI Chatbot enabled!
+```
+
+**Database Updates:**
+- New fields: `ai_enabled`, `auto_post_enabled`, `linked_facebook_connection_id`
+- New status tracking: `connected`, `token_expired`, `error`
+- Indexes for fast lookups by brand, platform, status
+
+---
 
 ### 💬 Version 2.10.0 - Conversation Management API
 

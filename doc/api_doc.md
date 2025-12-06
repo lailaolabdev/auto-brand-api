@@ -2949,6 +2949,341 @@ FB.login(function(response) {
 
 ---
 
+### ⭐ NEW: Multi-Page Connection (v2.14.0)
+
+Support for connecting **multiple Facebook Pages** and their **linked Instagram accounts**. Each page has individual settings for AI Chatbot and Auto Posting.
+
+---
+
+### 1. Get Available Pages
+
+After Facebook SDK login, get list of pages the user can manage.
+
+**Endpoint:** `POST /brands/:id/social/facebook/available-pages`
+
+**Request:**
+```json
+{
+  "access_token": "EAAGm0PX4ZCpsBO..."
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "page_id": "667910949745335",
+      "name": "GlowAuar",
+      "category": "Beauty, cosmetic & personal care",
+      "picture_url": "https://graph.facebook.com/667910949745335/picture",
+      "followers_count": 1500,
+      "is_connected": false,
+      "instagram_account": {
+        "instagram_id": "17841400123456789",
+        "username": "glowauar_official",
+        "profile_picture_url": "https://...",
+        "followers_count": 2300,
+        "is_connected": false
+      }
+    },
+    {
+      "page_id": "681834581682016",
+      "name": "GlowAura AURA SSP",
+      "category": "Health/beauty",
+      "picture_url": "https://...",
+      "followers_count": 3200,
+      "is_connected": true,
+      "instagram_account": null
+    }
+  ],
+  "user_name": "Muaku Kaojerpao",
+  "user_id": "10228574839201234"
+}
+```
+
+---
+
+### 2. Connect Selected Pages
+
+Connect one or more Facebook Pages and their linked Instagram accounts.
+
+**Endpoint:** `POST /brands/:id/social/connect-pages`
+
+**Request:**
+```json
+{
+  "access_token": "EAAGm0PX4ZCpsBO...",
+  "pages": [
+    {
+      "page_id": "667910949745335",
+      "connect_instagram": true
+    },
+    {
+      "page_id": "705965905928059",
+      "connect_instagram": true
+    }
+  ]
+}
+```
+
+**Response:** `201 Created`
+```json
+{
+  "data": [
+    {
+      "connection_id": "conn-fb-uuid-1",
+      "platform": "facebook",
+      "page_id": "667910949745335",
+      "page_name": "GlowAuar",
+      "picture_url": "https://...",
+      "status": "connected",
+      "ai_enabled": true,
+      "auto_post_enabled": true,
+      "connected_at": "2025-12-06T10:30:00Z"
+    },
+    {
+      "connection_id": "conn-ig-uuid-1",
+      "platform": "instagram",
+      "page_id": "17841400123456789",
+      "page_name": "glowauar_official",
+      "linked_facebook_page_id": "667910949745335",
+      "status": "connected",
+      "ai_enabled": true,
+      "auto_post_enabled": true,
+      "connected_at": "2025-12-06T10:30:00Z"
+    }
+  ],
+  "summary": {
+    "facebook_pages_connected": 2,
+    "instagram_accounts_connected": 2
+  }
+}
+```
+
+---
+
+### 3. List Connected Pages
+
+Get all connected social media pages for the current brand.
+
+**Endpoint:** `GET /brands/:id/social/pages`
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `platform` | string | `all` | Filter: `facebook`, `instagram`, or `all` |
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "connection_id": "conn-fb-uuid-1",
+      "platform": "facebook",
+      "page_id": "667910949745335",
+      "page_name": "GlowAuar",
+      "picture_url": "https://...",
+      "category": "Beauty, cosmetic & personal care",
+      "followers_count": 1500,
+      "status": "connected",
+      "ai_enabled": true,
+      "auto_post_enabled": true,
+      "connected_at": "2025-12-06T10:30:00Z",
+      "last_activity_at": "2025-12-06T15:45:00Z"
+    },
+    {
+      "connection_id": "conn-fb-uuid-2",
+      "platform": "facebook",
+      "page_id": "705965905928059",
+      "page_name": "GlowAura Extra Skin",
+      "status": "token_expired",
+      "token_expires_at": "2025-12-05T08:00:00Z"
+    }
+  ],
+  "summary": {
+    "total_connections": 3,
+    "facebook_pages": 2,
+    "instagram_accounts": 1,
+    "needs_reconnection": 1
+  }
+}
+```
+
+**Connection Status Values:**
+| Status | Description |
+|--------|-------------|
+| `connected` | Active and working |
+| `token_expired` | Token expired, needs re-authentication |
+| `error` | Connection error |
+
+---
+
+### 4. Get Single Page Details
+
+**Endpoint:** `GET /brands/:id/social/pages/:connection_id`
+
+**Response:** `200 OK`
+```json
+{
+  "connection_id": "conn-fb-uuid-1",
+  "platform": "facebook",
+  "page_id": "667910949745335",
+  "page_name": "GlowAuar",
+  "picture_url": "https://...",
+  "category": "Beauty, cosmetic & personal care",
+  "followers_count": 1500,
+  "status": "connected",
+  "ai_enabled": true,
+  "auto_post_enabled": true,
+  "connected_at": "2025-12-06T10:30:00Z",
+  "token_expires_at": "2026-03-06T10:30:00Z"
+}
+```
+
+---
+
+### 5. Update Page Settings
+
+**Endpoint:** `PATCH /brands/:id/social/pages/:connection_id`
+
+**Request:**
+```json
+{
+  "ai_enabled": false,
+  "auto_post_enabled": true
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "connection_id": "conn-fb-uuid-1",
+  "platform": "facebook",
+  "page_id": "667910949745335",
+  "page_name": "GlowAuar",
+  "ai_enabled": false,
+  "auto_post_enabled": true,
+  "updated_at": "2025-12-06T16:00:00Z"
+}
+```
+
+---
+
+### 6. Disconnect Page
+
+**Endpoint:** `DELETE /brands/:id/social/pages/:connection_id`
+
+**Optional Request Body:**
+```json
+{
+  "disconnect_linked_instagram": true
+}
+```
+
+**Response:** `204 No Content`
+
+---
+
+### 7. Reconnect Page (Refresh Token)
+
+**Endpoint:** `POST /brands/:id/social/pages/:connection_id/reconnect`
+
+**Request:**
+```json
+{
+  "access_token": "EAAGm0PX4ZCpsBO..."
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "connection_id": "conn-fb-uuid-1",
+  "platform": "facebook",
+  "page_id": "667910949745335",
+  "page_name": "GlowAuar",
+  "status": "connected",
+  "token_expires_at": "2026-03-06T10:30:00Z",
+  "reconnected_at": "2025-12-06T16:30:00Z"
+}
+```
+
+---
+
+### 8. Bulk Update Page Settings
+
+**Endpoint:** `PATCH /brands/:id/social/pages/bulk-update`
+
+**Request:**
+```json
+{
+  "connection_ids": ["conn-fb-uuid-1", "conn-ig-uuid-1", "conn-fb-uuid-2"],
+  "settings": {
+    "ai_enabled": true,
+    "auto_post_enabled": false
+  }
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "updated_count": 3,
+  "data": [
+    { "connection_id": "conn-fb-uuid-1", "ai_enabled": true, "auto_post_enabled": false },
+    { "connection_id": "conn-ig-uuid-1", "ai_enabled": true, "auto_post_enabled": false },
+    { "connection_id": "conn-fb-uuid-2", "ai_enabled": true, "auto_post_enabled": false }
+  ]
+}
+```
+
+---
+
+### Flutter Example: Complete Flow
+
+```dart
+// 1. User logs in with Facebook SDK
+final LoginResult result = await FacebookAuth.instance.login(
+  permissions: [
+    'pages_show_list',
+    'pages_messaging',
+    'pages_manage_posts',
+    'pages_read_engagement',
+    'instagram_basic',
+    'instagram_manage_messages',
+  ],
+);
+
+if (result.status == LoginStatus.success) {
+  final accessToken = result.accessToken!.token;
+  
+  // 2. Get available pages
+  final pagesResponse = await api.post('/brands/current/social/facebook/available-pages', {
+    'access_token': accessToken,
+  });
+  
+  final pages = pagesResponse.data['data'];
+  
+  // 3. Show page selection UI
+  final selectedPages = await showPageSelectionDialog(pages);
+  
+  // 4. Connect selected pages
+  final connectResponse = await api.post('/brands/current/social/connect-pages', {
+    'access_token': accessToken,
+    'pages': selectedPages.map((p) => {
+      'page_id': p['page_id'],
+      'connect_instagram': true,
+    }).toList(),
+  });
+  
+  // 5. Done! Show success
+  print('Connected ${connectResponse.data['summary']['facebook_pages_connected']} pages');
+}
+```
+
+---
+
 ### Fallback: Get OAuth Connect URL
 
 Alternative method using OAuth redirect (for web or when SDK is unavailable).
@@ -6704,7 +7039,7 @@ GET /content-plans/:id → 200 OK
 
 ---
 
-**Last Updated:** 2025-12-05  
-**Version:** 2.13.0 - SDK-Based Social Connection  
+**Last Updated:** 2025-12-06  
+**Version:** 2.14.0 - Multi-Page Social Connection  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** SDK-based social connection! 📱 Use native Facebook/TikTok SDKs for seamless login. `POST /social/:platform/connect-sdk`
+**NEW:** Multi-page social connection! 📱 Connect multiple Facebook Pages + linked Instagram accounts with per-page AI & auto-post settings.

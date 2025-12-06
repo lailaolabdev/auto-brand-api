@@ -101,6 +101,23 @@ func Migrate() error {
 		log.Printf("⚠️ Warning: Could not create unique index (may already exist): %v", err)
 	}
 
+	// Add index for linked Facebook connections (Instagram linked to Facebook pages)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_social_connections_linked_fb 
+		ON social_connections(linked_facebook_connection_id) 
+		WHERE linked_facebook_connection_id IS NOT NULL
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create linked FB index: %v", err)
+	}
+
+	// Add index for connection status queries
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_social_connections_status 
+		ON social_connections(brand_id, status)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create status index: %v", err)
+	}
+
 	// Add indexes for async content plan job processing
 	log.Println("🔄 Creating indexes for content plan async jobs...")
 

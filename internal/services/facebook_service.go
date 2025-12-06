@@ -638,6 +638,112 @@ func (s *FacebookService) IsConfigured() bool {
 	return s.appID != "" && s.appSecret != ""
 }
 
+// GetPageInstagramAccount gets the Instagram Business Account linked to a Facebook Page
+func (s *FacebookService) GetPageInstagramAccount(ctx context.Context, pageAccessToken, pageID string) (*InstagramBusinessAccount, error) {
+	log.Printf("🔵 [FACEBOOK] Fetching Instagram account for page %s", pageID)
+
+	url := fmt.Sprintf("%s/%s?fields=instagram_business_account{id,username,profile_picture_url,followers_count,name}", s.GraphAPIBaseURL(), pageID)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		// It's OK if there's no Instagram account linked
+		log.Printf("⚠️ [FACEBOOK] No Instagram account linked to page %s", pageID)
+		return nil, nil
+	}
+
+	var pageResp struct {
+		InstagramBusinessAccount *InstagramBusinessAccount `json:"instagram_business_account"`
+	}
+	if err := json.Unmarshal(body, &pageResp); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if pageResp.InstagramBusinessAccount != nil {
+		log.Printf("✅ [FACEBOOK] Found Instagram account: @%s", pageResp.InstagramBusinessAccount.Username)
+	}
+
+	return pageResp.InstagramBusinessAccount, nil
+}
+
+// GetPagesWithInstagram gets all pages with their linked Instagram accounts
+func (s *FacebookService) GetPagesWithInstagram(ctx context.Context, userAccessToken string) ([]FacebookPageWithInstagram, error) {
+	log.Printf("🔵 [FACEBOOK] Fetching pages with Instagram accounts")
+
+	// First, get all pages
+	pagesResp, err := s.GetUserPages(ctx, userAccessToken)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]FacebookPageWithInstagram, 0, len(pagesResp.Data))
+
+	for _, page := range pagesResp.Data {
+		pageWithIG := FacebookPageWithInstagram{
+			FacebookPageInfo: page,
+		}
+
+		// Try to get linked Instagram account
+		igAccount, err := s.GetPageInstagramAccount(ctx, page.AccessToken, page.ID)
+		if err == nil && igAccount != nil {
+			pageWithIG.InstagramAccount = igAccount
+		}
+
+		result = append(result, pageWithIG)
+	}
+
+	log.Printf("✅ [FACEBOOK] Found %d pages with Instagram info", len(result))
+	return result, nil
+}
+
+// GetUserInfo gets the current user's info
+func (s *FacebookService) GetUserInfo(ctx context.Context, userAccessToken string) (*FacebookUserInfo, error) {
+	log.Printf("🔵 [FACEBOOK] Fetching user info")
+
+	url := fmt.Sprintf("%s/me?fields=id,name,email", s.GraphAPIBaseURL())
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", userAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Failed to get user info: %s", string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var userInfo FacebookUserInfo
+	if err := json.Unmarshal(body, &userInfo); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Got user info: %s", userInfo.Name)
+	return &userInfo, nil
+}
+
 // ====== OAuth Response Types ======
 
 // FacebookTokenResponse is the response from token exchange
@@ -702,4 +808,26 @@ type FacebookTokenDebugResponse struct {
 		Scopes      []string `json:"scopes"`
 		UserID      string   `json:"user_id"`
 	} `json:"data"`
+}
+
+// InstagramBusinessAccount represents an Instagram Business Account linked to a Facebook Page
+type InstagramBusinessAccount struct {
+	ID                string `json:"id"`
+	Username          string `json:"username"`
+	Name              string `json:"name,omitempty"`
+	ProfilePictureURL string `json:"profile_picture_url,omitempty"`
+	FollowersCount    int    `json:"followers_count,omitempty"`
+}
+
+// FacebookPageWithInstagram is a Facebook Page with its linked Instagram account
+type FacebookPageWithInstagram struct {
+	FacebookPageInfo
+	InstagramAccount *InstagramBusinessAccount `json:"instagram_account,omitempty"`
+}
+
+// FacebookUserInfo is the current user's info
+type FacebookUserInfo struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email,omitempty"`
 }

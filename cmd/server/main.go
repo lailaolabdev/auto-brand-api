@@ -331,6 +331,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Notification handler (push notifications)
 	notificationHandler := handlers.NewNotificationHandler(notificationService, notificationQueueService)
 
+	// Social page handler (multi-page management)
+	socialPageHandler := handlers.NewSocialPageHandler(cfg.JWTSecret, facebookService)
+
 	// Auth middleware
 	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
 
@@ -385,14 +388,26 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	products.Put("/:product_id", productHandler.UpdateProduct)    // Update product
 	products.Delete("/:product_id", productHandler.DeleteProduct) // Delete product
 
-	// Social connection endpoints (OAuth flow)
-	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)           // Step 1: Get OAuth URL (fallback)
-	brands.Post("/:id/social/:platform/callback", socialHandler.HandleCallback)        // Step 2 (alt): Mobile sends code (fallback)
-	brands.Post("/:id/social/:platform/connect-sdk", socialHandler.ConnectWithSDK)     // ✅ RECOMMENDED: SDK-based connection
-	brands.Get("/:id/social/:platform/pages", socialHandler.GetFacebookPages)          // List Facebook pages (optional)
-	brands.Get("/:id/social", socialHandler.ListConnections)                           // List all connections
-	brands.Delete("/:id/social/:connection_id", socialHandler.DisconnectAccount)       // Disconnect account
-	brands.Post("/:id/social/:connection_id/refresh", socialHandler.RefreshConnection) // Refresh expired token
+	// Social connection endpoints (OAuth flow - fallback)
+	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)       // Get OAuth URL (fallback for web)
+	brands.Post("/:id/social/:platform/callback", socialHandler.HandleCallback)    // Mobile sends code (fallback)
+	brands.Post("/:id/social/:platform/connect-sdk", socialHandler.ConnectWithSDK) // SDK single-page connection (legacy)
+
+	// ✅ NEW: Multi-page social connection endpoints (RECOMMENDED for mobile apps)
+	brands.Post("/:id/social/facebook/available-pages", socialPageHandler.GetAvailablePages)   // Get available pages after SDK login
+	brands.Post("/:id/social/connect-pages", socialPageHandler.ConnectPages)                   // Connect selected pages
+	brands.Get("/:id/social/pages", socialPageHandler.ListConnectedPages)                      // List all connected pages
+	brands.Get("/:id/social/pages/:connection_id", socialPageHandler.GetConnectedPage)         // Get single page details
+	brands.Patch("/:id/social/pages/:connection_id", socialPageHandler.UpdatePageSettings)     // Update page settings
+	brands.Delete("/:id/social/pages/:connection_id", socialPageHandler.DisconnectPage)        // Disconnect page
+	brands.Post("/:id/social/pages/:connection_id/reconnect", socialPageHandler.ReconnectPage) // Reconnect expired token
+	brands.Patch("/:id/social/pages/bulk-update", socialPageHandler.BulkUpdatePageSettings)    // Bulk update settings
+
+	// Legacy social connection endpoints (kept for backwards compatibility)
+	brands.Get("/:id/social/:platform/pages", socialHandler.GetFacebookPages)          // List Facebook pages (legacy)
+	brands.Get("/:id/social", socialHandler.ListConnections)                           // List all connections (legacy)
+	brands.Delete("/:id/social/:connection_id", socialHandler.DisconnectAccount)       // Disconnect account (legacy)
+	brands.Post("/:id/social/:connection_id/refresh", socialHandler.RefreshConnection) // Refresh expired token (legacy)
 
 	// Content plan endpoints (AI-powered content strategy)
 	brands.Post("/:id/content-plan", contentPlanHandler.CreateContentPlan) // Create AI content plan

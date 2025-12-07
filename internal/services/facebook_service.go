@@ -919,3 +919,143 @@ func (s *FacebookService) SendReadReceipt(ctx context.Context, pageAccessToken, 
 	log.Printf("✅ [FACEBOOK] Read receipt sent to %s", recipientID)
 	return nil
 }
+
+// ====== Page Webhook Subscription Methods ======
+
+// WebhookSubscriptionResponse is the response from subscribing a page to webhooks
+type WebhookSubscriptionResponse struct {
+	Success bool `json:"success"`
+}
+
+// SubscribePageToWebhooks subscribes a Facebook Page to receive webhook events
+// This MUST be called after connecting a page to receive messages and feed events
+// POST /{page-id}/subscribed_apps?subscribed_fields=messages,feed&access_token={page-token}
+func (s *FacebookService) SubscribePageToWebhooks(ctx context.Context, pageAccessToken, pageID string, fields []string) (*WebhookSubscriptionResponse, error) {
+	log.Printf("🔵 [FACEBOOK] Subscribing page %s to webhooks (fields: %v)", pageID, fields)
+
+	// Default fields if none specified
+	if len(fields) == 0 {
+		fields = []string{"messages", "feed"}
+	}
+
+	url := fmt.Sprintf("%s/%s/subscribed_apps", s.GraphAPIBaseURL(), pageID)
+
+	payload := map[string]interface{}{
+		"subscribed_fields": fields,
+	}
+	jsonPayload, _ := json.Marshal(payload)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonPayload))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Webhook subscription failed for page %s: %s", pageID, string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var response WebhookSubscriptionResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	if response.Success {
+		log.Printf("✅ [FACEBOOK] Page %s subscribed to webhooks successfully (fields: %v)", pageID, fields)
+	} else {
+		log.Printf("⚠️ [FACEBOOK] Page %s webhook subscription returned success=false", pageID)
+	}
+
+	return &response, nil
+}
+
+// UnsubscribePageFromWebhooks removes a page's webhook subscription
+// DELETE /{page-id}/subscribed_apps?access_token={page-token}
+func (s *FacebookService) UnsubscribePageFromWebhooks(ctx context.Context, pageAccessToken, pageID string) error {
+	log.Printf("🔵 [FACEBOOK] Unsubscribing page %s from webhooks", pageID)
+
+	url := fmt.Sprintf("%s/%s/subscribed_apps", s.GraphAPIBaseURL(), pageID)
+
+	req, err := http.NewRequestWithContext(ctx, "DELETE", url, nil)
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Webhook unsubscription failed for page %s: %s", pageID, string(body))
+		return fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	log.Printf("✅ [FACEBOOK] Page %s unsubscribed from webhooks", pageID)
+	return nil
+}
+
+// GetPageWebhookSubscription gets the current webhook subscription for a page
+// GET /{page-id}/subscribed_apps?access_token={page-token}
+func (s *FacebookService) GetPageWebhookSubscription(ctx context.Context, pageAccessToken, pageID string) (*PageWebhookSubscriptionInfo, error) {
+	log.Printf("🔵 [FACEBOOK] Getting webhook subscription for page %s", pageID)
+
+	url := fmt.Sprintf("%s/%s/subscribed_apps", s.GraphAPIBaseURL(), pageID)
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("🔴 [FACEBOOK] Failed to get webhook subscription for page %s: %s", pageID, string(body))
+		return nil, fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	var response PageWebhookSubscriptionInfo
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+
+	log.Printf("✅ [FACEBOOK] Got webhook subscription for page %s: %d apps", pageID, len(response.Data))
+	return &response, nil
+}
+
+// PageWebhookSubscriptionInfo contains info about a page's webhook subscriptions
+type PageWebhookSubscriptionInfo struct {
+	Data []PageSubscribedApp `json:"data"`
+}
+
+// PageSubscribedApp represents an app subscribed to a page's webhooks
+type PageSubscribedApp struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Link             string   `json:"link,omitempty"`
+	SubscribedFields []string `json:"subscribed_fields,omitempty"`
+}

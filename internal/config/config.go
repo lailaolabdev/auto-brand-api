@@ -146,7 +146,7 @@ func Load() (*Config, error) {
 			AppID:              getEnv("FACEBOOK_APP_ID", ""),
 			AppSecret:          getEnv("FACEBOOK_APP_SECRET", ""),
 			WebhookVerifyToken: getEnv("FACEBOOK_WEBHOOK_VERIFY_TOKEN", ""),
-			GraphAPIVersion:    getEnv("FACEBOOK_GRAPH_API_VERSION", "v18.0"),
+			GraphAPIVersion:    getEnv("FACEBOOK_GRAPH_API_VERSION", "v24.0"),
 			RedirectURI:        getEnv("FACEBOOK_REDIRECT_URI", ""),
 			Scopes:             getEnv("FACEBOOK_SCOPES", "pages_manage_posts,pages_read_engagement,pages_show_list,business_management"),
 		},

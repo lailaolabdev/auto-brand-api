@@ -349,6 +349,18 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 			log.Printf("✅ [SOCIAL-PAGE] Updated Facebook connection: %s (App: %s)", page.Name, h.facebookAppID)
 		}
 
+		// 🔥 CRITICAL: Subscribe page to webhooks so we receive messages and comments
+		// Without this call, Facebook won't send any webhook events for this page!
+		webhookFields := []string{"messages", "feed"}
+		subResp, subErr := h.facebookService.SubscribePageToWebhooks(ctx, page.AccessToken, page.ID, webhookFields)
+		if subErr != nil {
+			log.Printf("⚠️ [SOCIAL-PAGE] Failed to subscribe page %s to webhooks: %v", page.Name, subErr)
+			// Don't fail the connection, but log the warning
+			// The page is connected but won't receive webhooks until this is fixed
+		} else if subResp != nil && subResp.Success {
+			log.Printf("✅ [SOCIAL-PAGE] Page %s subscribed to webhooks (fields: %v)", page.Name, webhookFields)
+		}
+
 		connectedPages = append(connectedPages, fbConn.ToResponse())
 		fbCount++
 
@@ -863,16 +875,28 @@ func (h *SocialPageHandler) ReconnectPage(c *fiber.Ctx) error {
 			"environment":     h.environment,
 		})
 
+	// 🔥 CRITICAL: Re-subscribe page to webhooks after reconnection
+	webhookFields := []string{"messages", "feed"}
+	webhookSubscribed := false
+	subResp, subErr := h.facebookService.SubscribePageToWebhooks(ctx, pageToken, connection.ProviderAccountID, webhookFields)
+	if subErr != nil {
+		log.Printf("⚠️ [SOCIAL-PAGE] Failed to re-subscribe page %s to webhooks: %v", connection.AccountName, subErr)
+	} else if subResp != nil && subResp.Success {
+		log.Printf("✅ [SOCIAL-PAGE] Page %s re-subscribed to webhooks", connection.AccountName)
+		webhookSubscribed = true
+	}
+
 	log.Printf("✅ [SOCIAL-PAGE] Reconnected: %s", connection.AccountName)
 
 	return c.JSON(fiber.Map{
-		"connection_id":    connection.ID,
-		"platform":         connection.Platform,
-		"page_id":          connection.ProviderAccountID,
-		"page_name":        connection.AccountName,
-		"status":           connection.Status,
-		"token_expires_at": tokenExpiry,
-		"reconnected_at":   time.Now(),
+		"connection_id":      connection.ID,
+		"platform":           connection.Platform,
+		"page_id":            connection.ProviderAccountID,
+		"page_name":          connection.AccountName,
+		"status":             connection.Status,
+		"token_expires_at":   tokenExpiry,
+		"reconnected_at":     time.Now(),
+		"webhook_subscribed": webhookSubscribed,
 	})
 }
 
@@ -1079,6 +1103,288 @@ func (h *SocialPageHandler) GetEnvironmentInfo(c *fiber.Ctx) error {
 	})
 }
 
+// SubscribePageToWebhooks manually subscribes a connected page to webhooks
+// This is useful for pages connected before webhook subscription was implemented
+// POST /brands/:id/social/pages/:connection_id/subscribe-webhooks
+func (h *SocialPageHandler) SubscribePageToWebhooks(c *fiber.Ctx) error {
+	log.Printf("🔵 [SOCIAL-PAGE] SubscribePageToWebhooks - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	connectionID := c.Params("connection_id")
+
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	_, err = ValidateBrandOwnership(brandUUID, userID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	connUUID, err := uuid.Parse(connectionID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid connection ID",
+		})
+	}
+
+	db := database.GetDB()
+	var connection models.SocialConnection
+
+	if err := db.Where("id = ? AND brand_id = ?", connUUID, brandUUID).
+		First(&connection).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Connection not found",
+		})
+	}
+
+	// Only Facebook pages can be subscribed
+	if connection.Platform != "facebook" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Only Facebook pages can be subscribed to webhooks",
+		})
+	}
+
+	// Decrypt the page access token
+	pageToken, err := h.decryptToken(connection.EncryptedToken)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to decrypt page token",
+		})
+	}
+
+	ctx := context.Background()
+
+	// Subscribe to webhooks
+	webhookFields := []string{"messages", "feed"}
+	subResp, subErr := h.facebookService.SubscribePageToWebhooks(ctx, pageToken, connection.ProviderAccountID, webhookFields)
+	if subErr != nil {
+		log.Printf("🔴 [SOCIAL-PAGE] Failed to subscribe page %s to webhooks: %v", connection.AccountName, subErr)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   fmt.Sprintf("Failed to subscribe to webhooks: %v", subErr),
+			"page_id": connection.ProviderAccountID,
+		})
+	}
+
+	if subResp != nil && subResp.Success {
+		log.Printf("✅ [SOCIAL-PAGE] Page %s manually subscribed to webhooks", connection.AccountName)
+	}
+
+	return c.JSON(fiber.Map{
+		"connection_id":      connection.ID,
+		"page_id":            connection.ProviderAccountID,
+		"page_name":          connection.AccountName,
+		"webhook_subscribed": subResp != nil && subResp.Success,
+		"subscribed_fields":  webhookFields,
+		"message":            "Page successfully subscribed to webhooks. You should now receive messages and feed events.",
+	})
+}
+
+// GetPageWebhookStatus checks the webhook subscription status for a connected page
+// GET /brands/:id/social/pages/:connection_id/webhook-status
+func (h *SocialPageHandler) GetPageWebhookStatus(c *fiber.Ctx) error {
+	log.Printf("🔵 [SOCIAL-PAGE] GetPageWebhookStatus - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	connectionID := c.Params("connection_id")
+
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	_, err = ValidateBrandOwnership(brandUUID, userID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	connUUID, err := uuid.Parse(connectionID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid connection ID",
+		})
+	}
+
+	db := database.GetDB()
+	var connection models.SocialConnection
+
+	if err := db.Where("id = ? AND brand_id = ?", connUUID, brandUUID).
+		First(&connection).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Connection not found",
+		})
+	}
+
+	// Only Facebook pages have webhook subscriptions
+	if connection.Platform != "facebook" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Only Facebook pages have webhook subscriptions",
+		})
+	}
+
+	// Decrypt the page access token
+	pageToken, err := h.decryptToken(connection.EncryptedToken)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to decrypt page token",
+		})
+	}
+
+	ctx := context.Background()
+
+	// Get webhook subscription status
+	subInfo, subErr := h.facebookService.GetPageWebhookSubscription(ctx, pageToken, connection.ProviderAccountID)
+	if subErr != nil {
+		log.Printf("🔴 [SOCIAL-PAGE] Failed to get webhook status for page %s: %v", connection.AccountName, subErr)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   fmt.Sprintf("Failed to get webhook status: %v", subErr),
+			"page_id": connection.ProviderAccountID,
+		})
+	}
+
+	// Check if our app is subscribed
+	isSubscribed := false
+	var subscribedFields []string
+	for _, app := range subInfo.Data {
+		if app.ID == h.facebookAppID {
+			isSubscribed = true
+			subscribedFields = app.SubscribedFields
+			break
+		}
+	}
+
+	return c.JSON(fiber.Map{
+		"connection_id":     connection.ID,
+		"page_id":           connection.ProviderAccountID,
+		"page_name":         connection.AccountName,
+		"is_subscribed":     isSubscribed,
+		"subscribed_fields": subscribedFields,
+		"subscribed_apps":   subInfo.Data,
+		"current_app_id":    h.facebookAppID,
+	})
+}
+
+// SubscribeAllPagesToWebhooks subscribes all connected Facebook pages for a brand to webhooks
+// POST /brands/:id/social/subscribe-all-webhooks
+func (h *SocialPageHandler) SubscribeAllPagesToWebhooks(c *fiber.Ctx) error {
+	log.Printf("🔵 [SOCIAL-PAGE] SubscribeAllPagesToWebhooks - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	_, err = ValidateBrandOwnership(brandUUID, userID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	db := database.GetDB()
+	var connections []models.SocialConnection
+
+	// Get all Facebook pages for this brand
+	if err := db.Where("brand_id = ? AND platform = ?", brandUUID, "facebook").
+		Find(&connections).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to fetch connections",
+		})
+	}
+
+	if len(connections) == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "No Facebook pages found for this brand",
+		})
+	}
+
+	ctx := context.Background()
+	webhookFields := []string{"messages", "feed"}
+
+	results := make([]fiber.Map, 0, len(connections))
+	successCount := 0
+	failureCount := 0
+
+	for _, conn := range connections {
+		// Decrypt the page access token
+		pageToken, err := h.decryptToken(conn.EncryptedToken)
+		if err != nil {
+			results = append(results, fiber.Map{
+				"page_id":   conn.ProviderAccountID,
+				"page_name": conn.AccountName,
+				"success":   false,
+				"error":     "Failed to decrypt token",
+			})
+			failureCount++
+			continue
+		}
+
+		// Subscribe to webhooks
+		subResp, subErr := h.facebookService.SubscribePageToWebhooks(ctx, pageToken, conn.ProviderAccountID, webhookFields)
+		if subErr != nil {
+			results = append(results, fiber.Map{
+				"page_id":   conn.ProviderAccountID,
+				"page_name": conn.AccountName,
+				"success":   false,
+				"error":     subErr.Error(),
+			})
+			failureCount++
+			continue
+		}
+
+		success := subResp != nil && subResp.Success
+		if success {
+			successCount++
+		} else {
+			failureCount++
+		}
+
+		results = append(results, fiber.Map{
+			"page_id":           conn.ProviderAccountID,
+			"page_name":         conn.AccountName,
+			"success":           success,
+			"subscribed_fields": webhookFields,
+		})
+	}
+
+	log.Printf("✅ [SOCIAL-PAGE] Bulk webhook subscription: %d success, %d failed", successCount, failureCount)
+
+	return c.JSON(fiber.Map{
+		"total_pages":   len(connections),
+		"success_count": successCount,
+		"failure_count": failureCount,
+		"results":       results,
+		"message":       fmt.Sprintf("Subscribed %d of %d pages to webhooks", successCount, len(connections)),
+	})
+}
+
 // encryptToken encrypts an OAuth token using AES-GCM
 func (h *SocialPageHandler) encryptToken(plaintext string) ([]byte, error) {
 	key := []byte(h.encryptionKey)
@@ -1106,4 +1412,38 @@ func (h *SocialPageHandler) encryptToken(plaintext string) ([]byte, error) {
 
 	ciphertext := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 	return ciphertext, nil
+}
+
+// decryptToken decrypts an OAuth token using AES-GCM
+func (h *SocialPageHandler) decryptToken(ciphertext []byte) (string, error) {
+	key := []byte(h.encryptionKey)
+	if len(key) > 32 {
+		key = key[:32]
+	} else if len(key) < 32 {
+		padding := make([]byte, 32-len(key))
+		key = append(key, padding...)
+	}
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+
+	nonceSize := gcm.NonceSize()
+	if len(ciphertext) < nonceSize {
+		return "", fmt.Errorf("ciphertext too short")
+	}
+
+	nonce, ciphertext := ciphertext[:nonceSize], ciphertext[nonceSize:]
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	if err != nil {
+		return "", err
+	}
+
+	return string(plaintext), nil
 }

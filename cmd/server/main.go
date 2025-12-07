@@ -461,15 +461,18 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Post("/:id/social/:platform/connect-sdk", socialHandler.ConnectWithSDK) // SDK single-page connection (legacy)
 
 	// ✅ NEW: Multi-page social connection endpoints (RECOMMENDED for mobile apps)
-	brands.Post("/:id/social/facebook/available-pages", socialPageHandler.GetAvailablePages)        // Get available pages after SDK login
-	brands.Post("/:id/social/connect-pages", socialPageHandler.ConnectPages)                        // Connect selected pages
-	brands.Get("/:id/social/pages", socialPageHandler.ListConnectedPages)                           // List all connected pages
-	brands.Get("/:id/social/pages/:connection_id", socialPageHandler.GetConnectedPage)              // Get single page details
-	brands.Patch("/:id/social/pages/:connection_id", socialPageHandler.UpdatePageSettings)          // Update page settings
-	brands.Delete("/:id/social/pages/:connection_id", socialPageHandler.DisconnectPage)             // Disconnect page
-	brands.Post("/:id/social/pages/:connection_id/reconnect", socialPageHandler.ReconnectPage)      // Reconnect expired token
-	brands.Patch("/:id/social/pages/bulk-update", socialPageHandler.BulkUpdatePageSettings)         // Bulk update settings
-	brands.Delete("/:id/social/cleanup-mismatched", socialPageHandler.CleanupMismatchedConnections) // NEW: Cleanup connections from different FB Apps
+	brands.Post("/:id/social/facebook/available-pages", socialPageHandler.GetAvailablePages)                      // Get available pages after SDK login
+	brands.Post("/:id/social/connect-pages", socialPageHandler.ConnectPages)                                      // Connect selected pages
+	brands.Get("/:id/social/pages", socialPageHandler.ListConnectedPages)                                         // List all connected pages
+	brands.Get("/:id/social/pages/:connection_id", socialPageHandler.GetConnectedPage)                            // Get single page details
+	brands.Patch("/:id/social/pages/:connection_id", socialPageHandler.UpdatePageSettings)                        // Update page settings
+	brands.Delete("/:id/social/pages/:connection_id", socialPageHandler.DisconnectPage)                           // Disconnect page
+	brands.Post("/:id/social/pages/:connection_id/reconnect", socialPageHandler.ReconnectPage)                    // Reconnect expired token
+	brands.Post("/:id/social/pages/:connection_id/subscribe-webhooks", socialPageHandler.SubscribePageToWebhooks) // Manually subscribe to webhooks
+	brands.Get("/:id/social/pages/:connection_id/webhook-status", socialPageHandler.GetPageWebhookStatus)         // Get webhook subscription status
+	brands.Post("/:id/social/subscribe-all-webhooks", socialPageHandler.SubscribeAllPagesToWebhooks)              // Subscribe all pages to webhooks
+	brands.Patch("/:id/social/pages/bulk-update", socialPageHandler.BulkUpdatePageSettings)                       // Bulk update settings
+	brands.Delete("/:id/social/cleanup-mismatched", socialPageHandler.CleanupMismatchedConnections)               // Cleanup connections from different FB Apps
 
 	// Legacy social connection endpoints (kept for backwards compatibility)
 	brands.Get("/:id/social/:platform/pages", socialHandler.GetFacebookPages)          // List Facebook pages (legacy)

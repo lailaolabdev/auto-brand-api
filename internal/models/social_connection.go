@@ -14,8 +14,16 @@ import (
 const (
 	ConnectionStatusConnected    = "connected"
 	ConnectionStatusTokenExpired = "token_expired"
+	ConnectionStatusAppMismatch  = "app_mismatch" // Token from different Facebook App
 	ConnectionStatusError        = "error"
 	ConnectionStatusDisconnected = "disconnected"
+)
+
+// Environment constants
+const (
+	EnvironmentDevelopment = "development"
+	EnvironmentStaging     = "staging"
+	EnvironmentProduction  = "production"
 )
 
 // SocialConnection represents OAuth connections to social media platforms
@@ -30,6 +38,10 @@ type SocialConnection struct {
 
 	// For Instagram linked to Facebook Page
 	LinkedFacebookConnectionID *uuid.UUID `gorm:"type:uuid;index" json:"linked_facebook_connection_id,omitempty"`
+
+	// Facebook App Environment Tracking (for multi-environment support)
+	FacebookAppID string `gorm:"type:varchar(50);index" json:"facebook_app_id,omitempty"` // The FB App ID that generated this token
+	Environment   string `gorm:"type:varchar(20);default:production" json:"environment"`  // development, staging, production
 
 	// Token management
 	EncryptedToken []byte     `gorm:"type:bytea;not null" json:"-"` // AES-GCM encrypted OAuth token
@@ -117,12 +129,44 @@ func (s *SocialConnection) IsTokenExpired() bool {
 	return s.TokenExpiry.Before(time.Now())
 }
 
+// MatchesAppID checks if this connection was made with the given Facebook App ID
+func (s *SocialConnection) MatchesAppID(currentAppID string) bool {
+	// If no app ID stored (legacy connections), assume it matches
+	if s.FacebookAppID == "" {
+		return true
+	}
+	return s.FacebookAppID == currentAppID
+}
+
 // GetStatus returns the current connection status
 func (s *SocialConnection) GetStatus() string {
 	if s.IsTokenExpired() {
 		return ConnectionStatusTokenExpired
 	}
 	return s.Status
+}
+
+// GetStatusWithAppCheck returns status considering app ID mismatch
+func (s *SocialConnection) GetStatusWithAppCheck(currentAppID string) string {
+	if !s.MatchesAppID(currentAppID) {
+		return ConnectionStatusAppMismatch
+	}
+	if s.IsTokenExpired() {
+		return ConnectionStatusTokenExpired
+	}
+	return s.Status
+}
+
+// ValidateForUse checks if this connection can be used with the current Facebook App
+// Returns an error if the connection was made with a different app
+func (s *SocialConnection) ValidateForUse(currentAppID string) error {
+	if !s.MatchesAppID(currentAppID) {
+		return fmt.Errorf("TOKEN_APP_MISMATCH: This connection was made with Facebook App %s but current app is %s. Please disconnect and reconnect", s.FacebookAppID, currentAppID)
+	}
+	if s.IsTokenExpired() {
+		return fmt.Errorf("TOKEN_EXPIRED: The access token has expired. Please reconnect")
+	}
+	return nil
 }
 
 // SocialConnectionStats holds activity statistics for a connection
@@ -155,9 +199,16 @@ type SocialConnectionResponse struct {
 	UpdatedAt            time.Time              `json:"updated_at,omitempty"`
 	LastActivityAt       *time.Time             `json:"last_activity_at,omitempty"`
 	Stats                *SocialConnectionStats `json:"stats,omitempty"`
+
+	// Environment info (for multi-FB-App support)
+	FacebookAppID string `json:"facebook_app_id,omitempty"`
+	Environment   string `json:"environment,omitempty"`
+	AppIDMatch    bool   `json:"app_id_match"`      // True if token matches current FB App
+	Message       string `json:"message,omitempty"` // Warning message if mismatch
 }
 
 // ToResponse converts SocialConnection to API response format
+// Note: Use ToResponseWithAppCheck for proper app ID mismatch detection
 func (s *SocialConnection) ToResponse() SocialConnectionResponse {
 	resp := SocialConnectionResponse{
 		ConnectionID:    s.ID,
@@ -174,11 +225,29 @@ func (s *SocialConnection) ToResponse() SocialConnectionResponse {
 		ConnectedAt:     s.CreatedAt,
 		UpdatedAt:       s.UpdatedAt,
 		LastActivityAt:  s.LastActivityAt,
+		FacebookAppID:   s.FacebookAppID,
+		Environment:     s.Environment,
+		AppIDMatch:      true, // Default to true when not checking
 	}
 
 	// If this is Instagram linked to Facebook, include the FB page ID
 	if s.LinkedFacebookConnection != nil {
 		resp.LinkedFacebookPageID = s.LinkedFacebookConnection.ProviderAccountID
+	}
+
+	return resp
+}
+
+// ToResponseWithAppCheck converts SocialConnection to API response with app ID validation
+func (s *SocialConnection) ToResponseWithAppCheck(currentAppID string) SocialConnectionResponse {
+	resp := s.ToResponse()
+
+	// Check if app ID matches
+	resp.AppIDMatch = s.MatchesAppID(currentAppID)
+
+	if !resp.AppIDMatch {
+		resp.Status = ConnectionStatusAppMismatch
+		resp.Message = "Connected with different Facebook App. Please reconnect."
 	}
 
 	return resp

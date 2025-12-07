@@ -118,6 +118,23 @@ func Migrate() error {
 		log.Printf("⚠️ Warning: Could not create status index: %v", err)
 	}
 
+	// Add index for Facebook App ID (multi-environment support)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_social_connections_fb_app_id 
+		ON social_connections(facebook_app_id)
+		WHERE facebook_app_id IS NOT NULL
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create facebook_app_id index: %v", err)
+	}
+
+	// Add composite index for brand + app_id queries
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_social_connections_brand_app 
+		ON social_connections(brand_id, facebook_app_id)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create brand_app index: %v", err)
+	}
+
 	// Add indexes for async content plan job processing
 	log.Println("🔄 Creating indexes for content plan async jobs...")
 

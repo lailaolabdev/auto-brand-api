@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"time"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
@@ -22,14 +23,33 @@ import (
 type SocialPageHandler struct {
 	encryptionKey   string
 	facebookService *services.FacebookService
+	facebookAppID   string // Current Facebook App ID from environment
+	environment     string // Current environment (development/staging/production)
 }
 
 // NewSocialPageHandler creates a new social page handler
 func NewSocialPageHandler(encryptionKey string, facebookService *services.FacebookService) *SocialPageHandler {
+	env := os.Getenv("APP_ENV")
+	if env == "" {
+		env = "production"
+	}
+
 	return &SocialPageHandler{
 		encryptionKey:   encryptionKey,
 		facebookService: facebookService,
+		facebookAppID:   os.Getenv("FACEBOOK_APP_ID"),
+		environment:     env,
 	}
+}
+
+// GetFacebookAppID returns the current Facebook App ID
+func (h *SocialPageHandler) GetFacebookAppID() string {
+	return h.facebookAppID
+}
+
+// GetEnvironment returns the current environment
+func (h *SocialPageHandler) GetEnvironment() string {
+	return h.environment
 }
 
 // GetAvailablePages returns Facebook Pages available for connection after SDK login
@@ -303,12 +323,14 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 				AIEnabled:         true,
 				AutoPostEnabled:   true,
 				Status:            models.ConnectionStatusConnected,
+				FacebookAppID:     h.facebookAppID, // Track which FB App created this token
+				Environment:       h.environment,   // Track environment
 			}
 			if err := db.Create(&fbConn).Error; err != nil {
 				log.Printf("🔴 [SOCIAL-PAGE] Failed to create FB connection: %v", err)
 				continue
 			}
-			log.Printf("✅ [SOCIAL-PAGE] Created Facebook connection: %s", page.Name)
+			log.Printf("✅ [SOCIAL-PAGE] Created Facebook connection: %s (App: %s)", page.Name, h.facebookAppID)
 		} else {
 			// Update existing connection
 			fbConn.EncryptedToken = encryptedToken
@@ -318,11 +340,13 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 			fbConn.Category = page.Category
 			fbConn.FollowersCount = page.FanCount
 			fbConn.Status = models.ConnectionStatusConnected
+			fbConn.FacebookAppID = h.facebookAppID // Update FB App ID on reconnect
+			fbConn.Environment = h.environment     // Update environment
 			if err := db.Save(&fbConn).Error; err != nil {
 				log.Printf("🔴 [SOCIAL-PAGE] Failed to update FB connection: %v", err)
 				continue
 			}
-			log.Printf("✅ [SOCIAL-PAGE] Updated Facebook connection: %s", page.Name)
+			log.Printf("✅ [SOCIAL-PAGE] Updated Facebook connection: %s (App: %s)", page.Name, h.facebookAppID)
 		}
 
 		connectedPages = append(connectedPages, fbConn.ToResponse())
@@ -360,12 +384,14 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 					AIEnabled:                  true,
 					AutoPostEnabled:            true,
 					Status:                     models.ConnectionStatusConnected,
+					FacebookAppID:              h.facebookAppID, // Track which FB App created this token
+					Environment:                h.environment,   // Track environment
 				}
 				if err := db.Create(&igConn).Error; err != nil {
 					log.Printf("🔴 [SOCIAL-PAGE] Failed to create IG connection: %v", err)
 					continue
 				}
-				log.Printf("✅ [SOCIAL-PAGE] Created Instagram connection: @%s", ig.Username)
+				log.Printf("✅ [SOCIAL-PAGE] Created Instagram connection: @%s (App: %s)", ig.Username, h.facebookAppID)
 			} else {
 				// Update existing connection
 				igConn.EncryptedToken = encryptedToken
@@ -375,11 +401,13 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 				igConn.FollowersCount = ig.FollowersCount
 				igConn.LinkedFacebookConnectionID = &fbConn.ID
 				igConn.Status = models.ConnectionStatusConnected
+				igConn.FacebookAppID = h.facebookAppID // Update FB App ID on reconnect
+				igConn.Environment = h.environment     // Update environment
 				if err := db.Save(&igConn).Error; err != nil {
 					log.Printf("🔴 [SOCIAL-PAGE] Failed to update IG connection: %v", err)
 					continue
 				}
-				log.Printf("✅ [SOCIAL-PAGE] Updated Instagram connection: @%s", ig.Username)
+				log.Printf("✅ [SOCIAL-PAGE] Updated Instagram connection: @%s (App: %s)", ig.Username, h.facebookAppID)
 			}
 
 			connectedPages = append(connectedPages, igConn.ToResponse())
@@ -400,6 +428,9 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 
 // ListConnectedPages returns all connected pages for a brand
 // GET /brands/current/social/pages
+// Query params:
+//   - platform: "all", "facebook", "instagram" (default: "all")
+//   - include_mismatched: "true", "false" (default: "true") - include connections from other FB Apps
 func (h *SocialPageHandler) ListConnectedPages(c *fiber.Ctx) error {
 	log.Printf("🔵 [SOCIAL-PAGE] ListConnectedPages - Request received")
 
@@ -424,6 +455,7 @@ func (h *SocialPageHandler) ListConnectedPages(c *fiber.Ctx) error {
 	}
 
 	platform := c.Query("platform", "all")
+	includeMismatched := c.Query("include_mismatched", "true") == "true"
 
 	db := database.GetDB()
 	var connections []models.SocialConnection
@@ -433,6 +465,11 @@ func (h *SocialPageHandler) ListConnectedPages(c *fiber.Ctx) error {
 		query = query.Where("platform = ?", platform)
 	}
 
+	// Optionally filter out connections from different Facebook Apps
+	if !includeMismatched && h.facebookAppID != "" {
+		query = query.Where("facebook_app_id = ? OR facebook_app_id IS NULL OR facebook_app_id = ''", h.facebookAppID)
+	}
+
 	// Preload linked Facebook connection for Instagram accounts
 	if err := query.Preload("LinkedFacebookConnection").Find(&connections).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -440,15 +477,13 @@ func (h *SocialPageHandler) ListConnectedPages(c *fiber.Ctx) error {
 		})
 	}
 
-	// Convert to response format with stats
+	// Convert to response format with app ID validation
 	response := make([]models.SocialConnectionResponse, 0, len(connections))
-	fbCount, igCount, needsReconnection := 0, 0, 0
+	fbCount, igCount, needsReconnection, appMismatchCount := 0, 0, 0, 0
 
 	for _, conn := range connections {
-		resp := conn.ToResponse()
-
-		// TODO: Add real stats from database
-		// For now, we'll leave stats nil
+		// Use ToResponseWithAppCheck to include mismatch info
+		resp := conn.ToResponseWithAppCheck(h.facebookAppID)
 
 		if conn.Platform == "facebook" {
 			fbCount++
@@ -460,10 +495,14 @@ func (h *SocialPageHandler) ListConnectedPages(c *fiber.Ctx) error {
 			needsReconnection++
 		}
 
+		if !resp.AppIDMatch {
+			appMismatchCount++
+		}
+
 		response = append(response, resp)
 	}
 
-	log.Printf("✅ [SOCIAL-PAGE] Found %d connections", len(connections))
+	log.Printf("✅ [SOCIAL-PAGE] Found %d connections (%d app mismatches)", len(connections), appMismatchCount)
 
 	return c.JSON(fiber.Map{
 		"data": response,
@@ -472,6 +511,11 @@ func (h *SocialPageHandler) ListConnectedPages(c *fiber.Ctx) error {
 			"facebook_pages":     fbCount,
 			"instagram_accounts": igCount,
 			"needs_reconnection": needsReconnection,
+			"app_mismatch_count": appMismatchCount, // NEW: Count of connections from different FB App
+		},
+		"meta": fiber.Map{
+			"facebook_app_id": h.facebookAppID,
+			"environment":     h.environment,
 		},
 	})
 }
@@ -521,12 +565,13 @@ func (h *SocialPageHandler) GetConnectedPage(c *fiber.Ctx) error {
 		})
 	}
 
-	resp := connection.ToResponse()
+	// Use ToResponseWithAppCheck to include mismatch info
+	resp := connection.ToResponseWithAppCheck(h.facebookAppID)
 
 	// TODO: Add detailed stats
 	// resp.Stats = &models.SocialConnectionStats{...}
 
-	log.Printf("✅ [SOCIAL-PAGE] Found connection: %s", connection.AccountName)
+	log.Printf("✅ [SOCIAL-PAGE] Found connection: %s (app_match: %v)", connection.AccountName, resp.AppIDMatch)
 	return c.JSON(resp)
 }
 
@@ -798,6 +843,8 @@ func (h *SocialPageHandler) ReconnectPage(c *fiber.Ctx) error {
 	connection.EncryptedToken = encryptedToken
 	connection.TokenExpiry = tokenExpiry
 	connection.Status = models.ConnectionStatusConnected
+	connection.FacebookAppID = h.facebookAppID // Update to current FB App
+	connection.Environment = h.environment     // Update environment
 
 	if err := db.Save(&connection).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
@@ -805,13 +852,15 @@ func (h *SocialPageHandler) ReconnectPage(c *fiber.Ctx) error {
 		})
 	}
 
-	// Also update linked Instagram accounts
+	// Also update linked Instagram accounts (including app ID)
 	db.Model(&models.SocialConnection{}).
 		Where("linked_facebook_connection_id = ?", connection.ID).
 		Updates(map[string]interface{}{
 			"encrypted_token": encryptedToken,
 			"token_expiry":    tokenExpiry,
 			"status":          models.ConnectionStatusConnected,
+			"facebook_app_id": h.facebookAppID,
+			"environment":     h.environment,
 		})
 
 	log.Printf("✅ [SOCIAL-PAGE] Reconnected: %s", connection.AccountName)
@@ -920,6 +969,113 @@ func (h *SocialPageHandler) BulkUpdatePageSettings(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"updated_count": result.RowsAffected,
 		"data":          response,
+	})
+}
+
+// CleanupMismatchedConnections removes connections made with different Facebook Apps
+// DELETE /brands/current/social/cleanup-mismatched
+func (h *SocialPageHandler) CleanupMismatchedConnections(c *fiber.Ctx) error {
+	log.Printf("🔵 [SOCIAL-PAGE] CleanupMismatchedConnections - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	_, err = ValidateBrandOwnership(brandUUID, userID)
+	if err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found",
+		})
+	}
+
+	// Parse request
+	type CleanupRequest struct {
+		Confirm bool `json:"confirm"`
+	}
+
+	var req CleanupRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	if !req.Confirm {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":   "Please set confirm: true to proceed with cleanup",
+			"warning": "This will permanently delete connections made with different Facebook Apps",
+		})
+	}
+
+	if h.facebookAppID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "FACEBOOK_APP_ID not configured",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Find mismatched connections
+	var mismatchedConnections []models.SocialConnection
+	db.Where("brand_id = ? AND facebook_app_id != ? AND facebook_app_id IS NOT NULL AND facebook_app_id != ''",
+		brandUUID, h.facebookAppID).Find(&mismatchedConnections)
+
+	if len(mismatchedConnections) == 0 {
+		return c.JSON(fiber.Map{
+			"deleted_count": 0,
+			"message":       "No mismatched connections found",
+		})
+	}
+
+	// Collect IDs for deletion
+	connectionIDs := make([]uuid.UUID, len(mismatchedConnections))
+	deletedPages := make([]string, 0)
+	for i, conn := range mismatchedConnections {
+		connectionIDs[i] = conn.ID
+		deletedPages = append(deletedPages, fmt.Sprintf("%s (%s)", conn.AccountName, conn.Platform))
+	}
+
+	// Delete mismatched connections
+	result := db.Where("id IN ?", connectionIDs).Delete(&models.SocialConnection{})
+	if result.Error != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to delete connections",
+		})
+	}
+
+	log.Printf("✅ [SOCIAL-PAGE] Cleaned up %d mismatched connections for brand %s", result.RowsAffected, brandUUID)
+
+	return c.JSON(fiber.Map{
+		"deleted_count": result.RowsAffected,
+		"deleted_pages": deletedPages,
+		"message":       fmt.Sprintf("Removed %d connections from different Facebook App environments", result.RowsAffected),
+		"current_app":   h.facebookAppID,
+	})
+}
+
+// GetEnvironmentInfo returns the current Facebook App environment info
+// GET /system/environment
+func (h *SocialPageHandler) GetEnvironmentInfo(c *fiber.Ctx) error {
+	log.Printf("🔵 [SOCIAL-PAGE] GetEnvironmentInfo - Request received")
+
+	return c.JSON(fiber.Map{
+		"environment":       h.environment,
+		"facebook_app_id":   h.facebookAppID,
+		"facebook_app_name": os.Getenv("FACEBOOK_APP_NAME"), // Optional
+		"features": fiber.Map{
+			"facebook_login":  h.facebookService.IsConfigured(),
+			"instagram_login": h.facebookService.IsConfigured(), // Same as Facebook
+			"tiktok_login":    false,                            // TODO: Check TikTok service
+		},
 	})
 }
 

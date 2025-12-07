@@ -76,8 +76,8 @@ func (j *AIGenerationJob) findBrandsNeedingContent() []models.BrandProfile {
 	sevenDaysFromNow := time.Now().AddDate(0, 0, 7)
 
 	// First, get all active brands
+	// Note: Assets relation removed - logos stored directly as logo_url
 	if err := db.Where("subscription_status = ?", "active").
-		Preload("Assets").
 		Find(&brands).Error; err != nil {
 		log.Printf("⚠️ [AI Gen Job] Failed to query brands: %v", err)
 		return nil

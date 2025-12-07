@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"sync"
@@ -9,6 +10,10 @@ import (
 	"github.com/gofiber/contrib/websocket"
 	"github.com/google/uuid"
 )
+
+// ===================================
+// WebSocket Message Types
+// ===================================
 
 // WebSocketMessageType represents the type of real-time message
 type WebSocketMessageType string
@@ -26,6 +31,7 @@ const (
 	WSTypeTypingStart        WebSocketMessageType = "typing_start"         // Customer is typing
 	WSTypeTypingStop         WebSocketMessageType = "typing_stop"          // Customer stopped typing
 	WSTypeMessageRead        WebSocketMessageType = "message_read"         // Customer read our messages
+	WSTypeMessageDelivered   WebSocketMessageType = "message_delivered"    // Message delivered to customer
 	WSTypeUnreadCount        WebSocketMessageType = "unread_count_update"  // Unread count changed
 	WSTypeHeartbeat          WebSocketMessageType = "heartbeat"            // Server heartbeat
 	WSTypePong               WebSocketMessageType = "pong"                 // Pong response
@@ -49,6 +55,10 @@ type WebSocketMessage struct {
 	Data      map[string]interface{} `json:"data,omitempty"`
 }
 
+// ===================================
+// WebSocket Client
+// ===================================
+
 // WebSocketClient represents a connected WebSocket client
 type WebSocketClient struct {
 	ID       string
@@ -56,23 +66,30 @@ type WebSocketClient struct {
 	BrandIDs []uuid.UUID // User can subscribe to multiple brands
 	Conn     *websocket.Conn
 	Send     chan []byte
+	hub      *WebSocketHub
 }
 
-// WebSocketHub manages all WebSocket connections
-type WebSocketHub struct {
-	// Registered clients by user ID
-	clients map[uuid.UUID]map[string]*WebSocketClient
+// ===================================
+// WebSocket Hub (Redis-backed)
+// ===================================
 
-	// Brand subscriptions: brandID -> set of client IDs
-	brandSubscriptions map[uuid.UUID]map[string]bool
+// WebSocketHub manages all WebSocket connections with Redis backend
+type WebSocketHub struct {
+	// Redis session store (production-ready, scalable)
+	redisStore *RedisWSSessionStore
+
+	// Local client connections (for message delivery to actual WebSocket connections)
+	// This maps clientID → actual WebSocket connection
+	localConns map[string]*WebSocketClient
+	connMu     sync.RWMutex
 
 	// Channels for operations
 	register   chan *WebSocketClient
 	unregister chan *WebSocketClient
-	broadcast  chan *BrandBroadcast
 
-	// Mutex for thread-safe operations
-	mu sync.RWMutex
+	// State
+	mu      sync.Mutex
+	started bool
 }
 
 // BrandBroadcast is a message to broadcast to all clients subscribed to a brand
@@ -89,16 +106,57 @@ var wsHubOnce sync.Once
 func GetWebSocketHub() *WebSocketHub {
 	wsHubOnce.Do(func() {
 		wsHub = &WebSocketHub{
-			clients:            make(map[uuid.UUID]map[string]*WebSocketClient),
-			brandSubscriptions: make(map[uuid.UUID]map[string]bool),
-			register:           make(chan *WebSocketClient, 100),
-			unregister:         make(chan *WebSocketClient, 100),
-			broadcast:          make(chan *BrandBroadcast, 1000),
+			localConns: make(map[string]*WebSocketClient),
+			register:   make(chan *WebSocketClient, 100),
+			unregister: make(chan *WebSocketClient, 100),
 		}
-		go wsHub.run()
-		log.Println("✅ [WEBSOCKET] Hub initialized")
 	})
 	return wsHub
+}
+
+// InitializeWithRedis initializes the hub with Redis backend
+// This must be called at server startup with the Redis client
+func (h *WebSocketHub) InitializeWithRedis(redisStore *RedisWSSessionStore) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.started {
+		return nil
+	}
+
+	h.redisStore = redisStore
+
+	// Start the Redis session store with our message callback
+	if err := redisStore.Start(h.handleRedisMessage); err != nil {
+		return err
+	}
+
+	// Start local connection handlers
+	go h.run()
+
+	h.started = true
+	log.Println("✅ [WEBSOCKET] Hub initialized with Redis backend")
+	return nil
+}
+
+// handleRedisMessage is called when a message is received from Redis Pub/Sub
+// This delivers messages from other servers to local clients
+func (h *WebSocketHub) handleRedisMessage(clientID string, message []byte) {
+	h.connMu.RLock()
+	client, exists := h.localConns[clientID]
+	h.connMu.RUnlock()
+
+	if !exists {
+		return
+	}
+
+	select {
+	case client.Send <- message:
+		// Message sent
+	default:
+		// Client buffer full, log warning
+		log.Printf("⚠️ [WEBSOCKET] Client %s buffer full, message dropped", clientID)
+	}
 }
 
 // run is the main event loop for the WebSocket hub
@@ -110,30 +168,29 @@ func (h *WebSocketHub) run() {
 
 		case client := <-h.unregister:
 			h.unregisterClient(client)
-
-		case broadcast := <-h.broadcast:
-			h.broadcastToBrand(broadcast)
 		}
 	}
 }
 
 // registerClient adds a new client to the hub
 func (h *WebSocketHub) registerClient(client *WebSocketClient) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	ctx := context.Background()
 
-	// Add to user's clients
-	if h.clients[client.UserID] == nil {
-		h.clients[client.UserID] = make(map[string]*WebSocketClient)
-	}
-	h.clients[client.UserID][client.ID] = client
+	// Add to local connections
+	h.connMu.Lock()
+	h.localConns[client.ID] = client
+	h.connMu.Unlock()
 
-	// Subscribe to brands
-	for _, brandID := range client.BrandIDs {
-		if h.brandSubscriptions[brandID] == nil {
-			h.brandSubscriptions[brandID] = make(map[string]bool)
+	// Add session to Redis
+	if h.redisStore != nil {
+		session := &WSClientSession{
+			ClientID: client.ID,
+			UserID:   client.UserID,
+			BrandIDs: client.BrandIDs,
 		}
-		h.brandSubscriptions[brandID][client.ID] = true
+		if err := h.redisStore.AddSession(ctx, session); err != nil {
+			log.Printf("⚠️ [WEBSOCKET] Failed to add session to Redis: %v", err)
+		}
 	}
 
 	log.Printf("✅ [WEBSOCKET] Client registered: %s (user: %s, brands: %d)",
@@ -142,73 +199,34 @@ func (h *WebSocketHub) registerClient(client *WebSocketClient) {
 
 // unregisterClient removes a client from the hub
 func (h *WebSocketHub) unregisterClient(client *WebSocketClient) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	ctx := context.Background()
 
-	// Remove from brand subscriptions
-	for _, brandID := range client.BrandIDs {
-		if h.brandSubscriptions[brandID] != nil {
-			delete(h.brandSubscriptions[brandID], client.ID)
-			if len(h.brandSubscriptions[brandID]) == 0 {
-				delete(h.brandSubscriptions, brandID)
-			}
+	// Remove from local connections
+	h.connMu.Lock()
+	delete(h.localConns, client.ID)
+	h.connMu.Unlock()
+
+	// Remove session from Redis
+	if h.redisStore != nil {
+		if err := h.redisStore.RemoveSession(ctx, client.ID); err != nil {
+			log.Printf("⚠️ [WEBSOCKET] Failed to remove session from Redis: %v", err)
 		}
 	}
 
-	// Remove from user's clients
-	if h.clients[client.UserID] != nil {
-		delete(h.clients[client.UserID], client.ID)
-		if len(h.clients[client.UserID]) == 0 {
-			delete(h.clients, client.UserID)
-		}
+	// Close send channel safely
+	select {
+	case <-client.Send:
+		// Channel already closed
+	default:
+		close(client.Send)
 	}
-
-	// Close send channel
-	close(client.Send)
 
 	log.Printf("🔴 [WEBSOCKET] Client unregistered: %s", client.ID)
 }
 
-// broadcastToBrand sends a message to all clients subscribed to a brand
-func (h *WebSocketHub) broadcastToBrand(broadcast *BrandBroadcast) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	subscribers := h.brandSubscriptions[broadcast.BrandID]
-	if subscribers == nil || len(subscribers) == 0 {
-		return
-	}
-
-	// Serialize message
-	msgBytes, err := json.Marshal(broadcast.Message)
-	if err != nil {
-		log.Printf("🔴 [WEBSOCKET] Failed to marshal message: %v", err)
-		return
-	}
-
-	// Send to all subscribed clients
-	sentCount := 0
-	for clientID := range subscribers {
-		// Find the client
-		for _, userClients := range h.clients {
-			if client, exists := userClients[clientID]; exists {
-				select {
-				case client.Send <- msgBytes:
-					sentCount++
-				default:
-					// Client's send buffer is full, skip
-					log.Printf("⚠️ [WEBSOCKET] Client %s buffer full, skipping", clientID)
-				}
-				break
-			}
-		}
-	}
-
-	log.Printf("📡 [WEBSOCKET] Broadcast to brand %s: %d clients", broadcast.BrandID, sentCount)
-}
-
 // Register adds a client to the hub
 func (h *WebSocketHub) Register(client *WebSocketClient) {
+	client.hub = h
 	h.register <- client
 }
 
@@ -217,15 +235,13 @@ func (h *WebSocketHub) Unregister(client *WebSocketClient) {
 	h.unregister <- client
 }
 
+// ===================================
+// Broadcasting Methods
+// ===================================
+
 // BroadcastToUser sends a message to all of a user's connected clients
 func (h *WebSocketHub) BroadcastToUser(userID uuid.UUID, message *WebSocketMessage) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	userClients := h.clients[userID]
-	if userClients == nil || len(userClients) == 0 {
-		return
-	}
+	message.Timestamp = time.Now().UTC()
 
 	msgBytes, err := json.Marshal(message)
 	if err != nil {
@@ -233,12 +249,24 @@ func (h *WebSocketHub) BroadcastToUser(userID uuid.UUID, message *WebSocketMessa
 		return
 	}
 
-	for _, client := range userClients {
-		select {
-		case client.Send <- msgBytes:
-		default:
-			// Buffer full
+	if h.redisStore != nil {
+		// Use Redis for cross-server broadcasting
+		ctx := context.Background()
+		if err := h.redisStore.BroadcastToUser(ctx, userID, msgBytes); err != nil {
+			log.Printf("⚠️ [WEBSOCKET] Redis broadcast to user failed: %v", err)
 		}
+	} else {
+		// Fallback: deliver to local clients only (not recommended for production)
+		h.connMu.RLock()
+		for _, client := range h.localConns {
+			if client.UserID == userID {
+				select {
+				case client.Send <- msgBytes:
+				default:
+				}
+			}
+		}
+		h.connMu.RUnlock()
 	}
 }
 
@@ -247,11 +275,66 @@ func (h *WebSocketHub) BroadcastToBrand(brandID uuid.UUID, message *WebSocketMes
 	message.Timestamp = time.Now().UTC()
 	message.BrandID = brandID.String()
 
-	h.broadcast <- &BrandBroadcast{
-		BrandID: brandID,
-		Message: message,
+	msgBytes, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("🔴 [WEBSOCKET] Failed to marshal message: %v", err)
+		return
+	}
+
+	if h.redisStore != nil {
+		// Use Redis for cross-server broadcasting
+		ctx := context.Background()
+		if err := h.redisStore.BroadcastToBrand(ctx, brandID, msgBytes); err != nil {
+			log.Printf("⚠️ [WEBSOCKET] Redis broadcast to brand failed: %v", err)
+		}
+	} else {
+		// Fallback: deliver to local clients only (not recommended for production)
+		h.connMu.RLock()
+		for _, client := range h.localConns {
+			for _, bid := range client.BrandIDs {
+				if bid == brandID {
+					select {
+					case client.Send <- msgBytes:
+					default:
+					}
+					break
+				}
+			}
+		}
+		h.connMu.RUnlock()
 	}
 }
+
+// BroadcastToAll sends a message to all connected clients
+func (h *WebSocketHub) BroadcastToAll(message *WebSocketMessage) {
+	message.Timestamp = time.Now().UTC()
+
+	msgBytes, err := json.Marshal(message)
+	if err != nil {
+		log.Printf("🔴 [WEBSOCKET] Failed to marshal message: %v", err)
+		return
+	}
+
+	if h.redisStore != nil {
+		ctx := context.Background()
+		if err := h.redisStore.BroadcastToAll(ctx, msgBytes); err != nil {
+			log.Printf("⚠️ [WEBSOCKET] Redis broadcast to all failed: %v", err)
+		}
+	} else {
+		h.connMu.RLock()
+		for _, client := range h.localConns {
+			select {
+			case client.Send <- msgBytes:
+			default:
+			}
+		}
+		h.connMu.RUnlock()
+	}
+}
+
+// ===================================
+// Convenience Broadcast Methods
+// ===================================
 
 // SendNewMessage broadcasts a new chat message to brand subscribers
 func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, conversationID, customerName, messageText, platform string) {
@@ -304,26 +387,6 @@ func (h *WebSocketHub) SendOrderUpdate(brandID uuid.UUID, orderID, orderNumber, 
 		},
 	})
 }
-
-// GetStats returns current WebSocket connection statistics
-func (h *WebSocketHub) GetStats() map[string]interface{} {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-
-	totalClients := 0
-	for _, userClients := range h.clients {
-		totalClients += len(userClients)
-	}
-
-	return map[string]interface{}{
-		"total_clients":    totalClients,
-		"total_users":      len(h.clients),
-		"total_brand_subs": len(h.brandSubscriptions),
-		"broadcast_queue":  len(h.broadcast),
-	}
-}
-
-// ========== NEW: Enhanced Event Broadcasters ==========
 
 // SendTypingIndicator broadcasts typing status from customer
 func (h *WebSocketHub) SendTypingIndicator(brandID uuid.UUID, conversationID, customerName string, isTyping bool) {
@@ -384,4 +447,90 @@ func (h *WebSocketHub) SendAIResponse(brandID uuid.UUID, conversationID, message
 			"ai_latency_ms":   latencyMs,
 		},
 	})
+}
+
+// ===================================
+// Subscription Updates
+// ===================================
+
+// UpdateClientBrands updates which brands a client is subscribed to
+func (h *WebSocketHub) UpdateClientBrands(clientID string, brandIDs []uuid.UUID) error {
+	// Update local connection
+	h.connMu.Lock()
+	if client, exists := h.localConns[clientID]; exists {
+		client.BrandIDs = brandIDs
+	}
+	h.connMu.Unlock()
+
+	// Update Redis
+	if h.redisStore != nil {
+		ctx := context.Background()
+		return h.redisStore.UpdateBrandSubscriptions(ctx, clientID, brandIDs)
+	}
+	return nil
+}
+
+// ===================================
+// Statistics
+// ===================================
+
+// GetStats returns current WebSocket connection statistics
+func (h *WebSocketHub) GetStats() map[string]interface{} {
+	h.connMu.RLock()
+	localClientCount := len(h.localConns)
+	h.connMu.RUnlock()
+
+	stats := map[string]interface{}{
+		"local_clients": localClientCount,
+		"redis_enabled": h.redisStore != nil,
+	}
+
+	// Get distributed stats from Redis
+	if h.redisStore != nil {
+		ctx := context.Background()
+		redisStats := h.redisStore.GetStats(ctx)
+		for k, v := range redisStats {
+			stats[k] = v
+		}
+	}
+
+	return stats
+}
+
+// GetLocalClientCount returns the number of clients connected to this server
+func (h *WebSocketHub) GetLocalClientCount() int {
+	h.connMu.RLock()
+	defer h.connMu.RUnlock()
+	return len(h.localConns)
+}
+
+// GetBrandSubscriberCount returns the number of clients subscribed to a brand
+func (h *WebSocketHub) GetBrandSubscriberCount(brandID uuid.UUID) int64 {
+	if h.redisStore != nil {
+		ctx := context.Background()
+		count, _ := h.redisStore.GetBrandSubscriberCount(ctx, brandID)
+		return count
+	}
+
+	// Fallback: count local clients only
+	h.connMu.RLock()
+	defer h.connMu.RUnlock()
+	var count int64
+	for _, client := range h.localConns {
+		for _, bid := range client.BrandIDs {
+			if bid == brandID {
+				count++
+				break
+			}
+		}
+	}
+	return count
+}
+
+// Stop gracefully shuts down the WebSocket hub
+func (h *WebSocketHub) Stop() {
+	if h.redisStore != nil {
+		h.redisStore.Stop()
+	}
+	log.Println("✅ [WEBSOCKET] Hub stopped")
 }

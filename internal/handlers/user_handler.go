@@ -31,8 +31,8 @@ func (h *UserHandler) GetMe(c *fiber.Ctx) error {
 	var user models.User
 
 	// Get user with current brand and all brands preloaded
+	// Note: Assets relation was removed - logos are now stored directly as logo_url in BrandProfile
 	if err := db.Preload("CurrentBrand").
-		Preload("CurrentBrand.Assets").
 		Preload("BrandProfiles").
 		First(&user, userID).Error; err != nil {
 		log.Printf("🔴 [USER] GetMe - User not found: %v", err)

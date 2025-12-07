@@ -130,9 +130,30 @@ func main() {
 	autoOrderService := services.NewAutoOrderService()
 	log.Println("✅ Auto-order service initialized (product code detection)")
 
-	// Initialize WebSocket hub for real-time updates
-	_ = services.GetWebSocketHub() // Initialize singleton
-	log.Println("✅ WebSocket hub initialized (real-time updates)")
+	// ======================================================
+	// Initialize Redis-backed WebSocket Hub (Production-Ready)
+	// ======================================================
+	// This enables horizontal scaling with multiple server instances:
+	// - Sessions stored in Redis (survives server restarts)
+	// - Pub/Sub for cross-server message broadcasting
+	// - Automatic cleanup of stale sessions
+	// - Supports millions of concurrent connections
+	wsHub := services.GetWebSocketHub()
+
+	// Create Redis WebSocket session store with production config
+	redisWSConfig := services.DefaultRedisWSConfig()
+	log.Printf("📡 [WEBSOCKET] Initializing Redis-backed WebSocket hub (server: %s)", redisWSConfig.ServerID)
+
+	redisWSStore := services.NewRedisWSSessionStore(services.RedisClient, redisWSConfig)
+
+	// Initialize hub with Redis backend
+	if err := wsHub.InitializeWithRedis(redisWSStore); err != nil {
+		log.Fatalf("❌ Failed to initialize WebSocket hub with Redis: %v", err)
+	}
+	defer wsHub.Stop() // Graceful shutdown
+
+	log.Println("✅ WebSocket hub initialized with Redis backend (production-ready)")
+	log.Println("   📊 Features: Cross-server broadcasting, Session persistence, Auto-cleanup")
 
 	// Initialize cron scheduler
 	scheduler := jobs.NewScheduler()

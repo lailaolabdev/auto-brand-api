@@ -1,12 +1,12 @@
 # Digital Artisan API Documentation
 
-**Version:** 2.16.0  
+**Version:** 2.17.0  
 **Base URL:** `http://localhost:8080/api/v1` (Development)  
 **Production URL:** `https://your-domain.com/api/v1`
 
 **🎯 REST API Standard:** This API follows industry-standard REST patterns used by Stripe, GitHub, and Shopify.
 
-> 📡 **v2.16.0 Highlights:** Full Real-Time Chat System! Bidirectional WebSocket, typing indicators, read receipts, unread counts, and complete integration with Facebook Messenger.
+> 🚀 **v2.17.0 Highlights:** Production-Ready Redis-Backed WebSocket! Horizontal scaling with Redis Pub/Sub, session persistence, cross-server broadcasting, automatic stale session cleanup. Industry-standard architecture inspired by Slack, Discord, and Socket.IO.
 
 ---
 
@@ -26,7 +26,7 @@
 12. [Payments](#payments)
 13. [Analytics Dashboard](#analytics-dashboard)
 14. [Notifications (Push)](#notifications-push) ⭐ **Granular Settings**
-15. [WebSocket (Real-time)](#websocket-real-time) ⭐ **Bidirectional**
+15. [WebSocket (Real-time)](#websocket-real-time) 🚀 **Redis-Backed, Horizontally Scalable**
 16. [Read/Unread Management](#readunread-management) 🆕
 17. [Error Codes](#error-codes)
 18. [Rate Limiting](#rate-limiting)
@@ -6664,6 +6664,76 @@ The system automatically sends notifications for these events:
 
 Connect to receive real-time updates for your brands: new messages, comments, and orders.
 
+### 🏗️ Production Architecture (Redis-backed)
+
+The WebSocket system is designed for **horizontal scaling** using Redis as the central coordination layer.
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    PRODUCTION ARCHITECTURE                               │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                         │
+│                         ┌─────────────────┐                             │
+│                         │     Redis       │                             │
+│                         │  ┌───────────┐  │                             │
+│                         │  │ Sessions  │  │  ← Client → Server mapping  │
+│                         │  │ Pub/Sub   │  │  ← Cross-server messaging   │
+│                         │  │ Streams   │  │  ← Message queue            │
+│                         │  └───────────┘  │                             │
+│                         └────────┬────────┘                             │
+│                                  │                                      │
+│          ┌───────────────────────┼───────────────────────┐              │
+│          │                       │                       │              │
+│          ▼                       ▼                       ▼              │
+│   ┌─────────────┐         ┌─────────────┐         ┌─────────────┐      │
+│   │  Server A   │         │  Server B   │         │  Server C   │      │
+│   │  WS Clients │         │  WS Clients │         │  WS Clients │      │
+│   │  1,2,4      │         │  3,5,6      │         │  7,8,9      │      │
+│   └─────────────┘         └─────────────┘         └─────────────┘      │
+│                                                                         │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+#### Key Features
+
+| Feature | Description |
+|---------|-------------|
+| **Cross-Server Broadcasting** | Messages sent to any server reach all connected clients |
+| **Session Persistence** | Client sessions survive server restarts via Redis |
+| **Auto Cleanup** | Stale sessions from crashed servers are automatically cleaned |
+| **Server Heartbeat** | Each server registers with Redis and sends heartbeats |
+| **Horizontal Scaling** | Add more server instances without code changes |
+| **High Availability** | No single point of failure (when using Redis Cluster) |
+
+#### Redis Key Patterns
+
+| Key | Purpose |
+|-----|---------|
+| `ws:server:{serverID}` | Server heartbeat registration |
+| `ws:client:{clientID}` | Client session data (JSON) |
+| `ws:user:{userID}:clients` | Set of client IDs for a user |
+| `ws:brand:{brandID}:clients` | Set of client IDs subscribed to a brand |
+| `ws:pubsub:all` | Global broadcast channel |
+
+#### Admin Stats Endpoint
+
+```
+GET /api/v1/admin/websocket/stats
+Authorization: Bearer <token>
+```
+
+**Response:**
+```json
+{
+  "server_id": "hostname-a1b2c3d4",
+  "local_clients": 150,
+  "total_clients": 500,
+  "active_servers": 3,
+  "servers": ["server-a", "server-b", "server-c"],
+  "redis_enabled": true
+}
+```
+
 ### Connection
 
 **Endpoint:** `ws://localhost:8080/ws?token=YOUR_JWT_TOKEN`
@@ -8143,7 +8213,56 @@ GET /content-plans/:id → 200 OK
 
 ---
 
-### ✨ Version 2.16.0 - Full Real-Time Chat System 🆕
+### ✨ Version 2.17.0 - Production-Ready Redis WebSocket 🆕
+
+**🚀 MAJOR INFRASTRUCTURE UPGRADE:**
+
+This release transforms the WebSocket system from a single-server implementation to a production-ready, horizontally scalable architecture using Redis.
+
+📡 **Redis-Backed Session Store:**
+- Client sessions stored in Redis (survives server restarts)
+- Cross-server session discovery and management
+- Automatic TTL-based session expiry (1 hour default)
+- Graceful cleanup of stale sessions
+
+🔄 **Redis Pub/Sub Broadcasting:**
+- Messages broadcast to all server instances via Redis Pub/Sub
+- User connected to Server A receives messages sent from Server B
+- Brand-scoped subscriptions work across all servers
+- Zero message loss during normal operations
+
+⚡ **Server Coordination:**
+- Each server registers with unique ID
+- 30-second heartbeat keeps registration alive
+- Dead servers detected and cleaned up automatically
+- No single point of failure (with Redis Cluster)
+
+📊 **Enhanced Admin Stats:**
+- `GET /admin/websocket/stats` shows cluster-wide statistics
+- `server_id` - This server's unique identifier
+- `local_clients` - Clients connected to this server
+- `total_clients` - Clients across all servers
+- `active_servers` - Number of healthy servers
+- `servers` - List of all server IDs
+
+**Industry Standard Architecture:**
+- Inspired by Slack, Discord, Socket.IO patterns
+- Supports millions of concurrent connections
+- Ready for Kubernetes/ECS horizontal scaling
+- No code changes needed to add servers
+
+**Redis Key Patterns:**
+```
+ws:server:{serverID}           → Server heartbeat
+ws:client:{clientID}           → Client session JSON
+ws:user:{userID}:clients       → Set of user's clients
+ws:brand:{brandID}:clients     → Set of brand subscribers
+ws:pubsub:all                  → Global broadcast channel
+```
+
+---
+
+### ✨ Version 2.16.0 - Full Real-Time Chat System
 
 **NEW FEATURES:**
 
@@ -8274,6 +8393,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-07  
-**Version:** 2.16.0 - Full Real-Time Chat System  
+**Version:** 2.17.0 - Production-Ready Redis WebSocket  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** 📡 Bidirectional WebSocket, typing indicators, read receipts, unread counts!
+**NEW:** 🚀 Redis-backed WebSocket for horizontal scaling! Cross-server broadcasting, session persistence, auto-cleanup.

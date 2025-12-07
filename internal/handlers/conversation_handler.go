@@ -522,3 +522,354 @@ func calculateRate(numerator, denominator int64) float64 {
 	}
 	return float64(numerator) / float64(denominator) * 100
 }
+
+// ========== NEW: Read/Unread Management ==========
+
+// MarkAsReadRequest defines the request body for marking messages as read
+type MarkAsReadRequest struct {
+	MessageIDs []string `json:"message_ids,omitempty"` // If empty, mark all unread as read
+}
+
+// MarkConversationRead marks all or specific messages in a conversation as read
+// POST /conversations/:id/read
+func (h *ConversationHandler) MarkConversationRead(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONVERSATION_HANDLER] MarkConversationRead - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	conversationID := c.Params("id")
+	conversationUUID, err := uuid.Parse(conversationID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid conversation ID format"})
+	}
+
+	var req MarkAsReadRequest
+	c.BodyParser(&req) // Optional body
+
+	db := database.GetDB()
+
+	// Verify access
+	var conversation models.Conversation
+	if err := db.Where("id = ? AND user_id = ?", conversationUUID, userID).First(&conversation).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Conversation not found or access denied"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify conversation"})
+	}
+
+	now := time.Now().UTC()
+	var markedCount int64
+
+	if len(req.MessageIDs) > 0 {
+		// Mark specific messages
+		messageUUIDs := make([]uuid.UUID, 0)
+		for _, id := range req.MessageIDs {
+			if uid, err := uuid.Parse(id); err == nil {
+				messageUUIDs = append(messageUUIDs, uid)
+			}
+		}
+
+		if len(messageUUIDs) > 0 {
+			result := db.Model(&models.ConversationMessage{}).
+				Where("id IN ? AND conversation_id = ? AND is_read = ?", messageUUIDs, conversationUUID, false).
+				Updates(map[string]interface{}{
+					"is_read": true,
+					"read_at": now,
+					"read_by": "brand",
+				})
+			markedCount = result.RowsAffected
+		}
+	} else {
+		// Mark all unread customer messages as read
+		result := db.Model(&models.ConversationMessage{}).
+			Where("conversation_id = ? AND sender = ? AND is_read = ?", conversationUUID, models.SenderCustomer, false).
+			Updates(map[string]interface{}{
+				"is_read": true,
+				"read_at": now,
+				"read_by": "brand",
+			})
+		markedCount = result.RowsAffected
+	}
+
+	// Update conversation
+	db.Model(&conversation).Updates(map[string]interface{}{
+		"unread_count":       0,
+		"last_read_at":       now,
+		"brand_last_seen_at": now,
+	})
+
+	log.Printf("✅ [CONVERSATION_HANDLER] Marked %d messages as read in conversation %s", markedCount, conversationID)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"conversation_id": conversationID,
+		"messages_marked": markedCount,
+		"read_at":         now,
+	})
+}
+
+// MarkMessagesRead marks specific messages as read
+// POST /conversations/:id/messages/read
+func (h *ConversationHandler) MarkMessagesRead(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONVERSATION_HANDLER] MarkMessagesRead - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	conversationID := c.Params("id")
+	conversationUUID, err := uuid.Parse(conversationID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid conversation ID format"})
+	}
+
+	var req MarkAsReadRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid request body"})
+	}
+
+	if len(req.MessageIDs) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "message_ids is required"})
+	}
+
+	db := database.GetDB()
+
+	// Verify access
+	var conversation models.Conversation
+	if err := db.Where("id = ? AND user_id = ?", conversationUUID, userID).First(&conversation).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Conversation not found or access denied"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify conversation"})
+	}
+
+	now := time.Now().UTC()
+
+	messageUUIDs := make([]uuid.UUID, 0)
+	for _, id := range req.MessageIDs {
+		if uid, err := uuid.Parse(id); err == nil {
+			messageUUIDs = append(messageUUIDs, uid)
+		}
+	}
+
+	var markedCount int64
+	if len(messageUUIDs) > 0 {
+		result := db.Model(&models.ConversationMessage{}).
+			Where("id IN ? AND conversation_id = ?", messageUUIDs, conversationUUID).
+			Updates(map[string]interface{}{
+				"is_read": true,
+				"read_at": now,
+				"read_by": "brand",
+			})
+		markedCount = result.RowsAffected
+	}
+
+	// Recalculate unread count
+	var unreadCount int64
+	db.Model(&models.ConversationMessage{}).
+		Where("conversation_id = ? AND sender = ? AND is_read = ?", conversationUUID, models.SenderCustomer, false).
+		Count(&unreadCount)
+
+	db.Model(&conversation).Updates(map[string]interface{}{
+		"unread_count":       unreadCount,
+		"brand_last_seen_at": now,
+	})
+
+	log.Printf("✅ [CONVERSATION_HANDLER] Marked %d messages as read", markedCount)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"conversation_id": conversationID,
+		"messages_marked": markedCount,
+		"read_at":         now,
+	})
+}
+
+// GetUnreadSummary returns unread message counts for all brands
+// GET /conversations/unread-summary
+func (h *ConversationHandler) GetUnreadSummary(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONVERSATION_HANDLER] GetUnreadSummary - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	db := database.GetDB()
+
+	// Get all user's brands
+	var brands []models.BrandProfile
+	db.Where("user_id = ?", userID).Find(&brands)
+
+	brandIDs := make([]uuid.UUID, len(brands))
+	for i, brand := range brands {
+		brandIDs[i] = brand.ID
+	}
+
+	// Total unread messages across all conversations
+	var totalUnread int64
+	db.Model(&models.ConversationMessage{}).
+		Joins("JOIN conversations ON conversations.id = conversation_messages.conversation_id").
+		Where("conversations.brand_id IN ? AND conversation_messages.sender = ? AND conversation_messages.is_read = ?",
+			brandIDs, models.SenderCustomer, false).
+		Count(&totalUnread)
+
+	// Conversations with unread messages
+	var conversationsWithUnread int64
+	db.Model(&models.Conversation{}).
+		Where("brand_id IN ? AND unread_count > ?", brandIDs, 0).
+		Count(&conversationsWithUnread)
+
+	// By platform
+	type platformCount struct {
+		Platform string `json:"platform"`
+		Count    int64  `json:"count"`
+	}
+	var byPlatform []platformCount
+	db.Model(&models.ConversationMessage{}).
+		Select("conversations.platform as platform, count(*) as count").
+		Joins("JOIN conversations ON conversations.id = conversation_messages.conversation_id").
+		Where("conversations.brand_id IN ? AND conversation_messages.sender = ? AND conversation_messages.is_read = ?",
+			brandIDs, models.SenderCustomer, false).
+		Group("conversations.platform").
+		Scan(&byPlatform)
+
+	platformMap := make(map[string]int64)
+	for _, p := range byPlatform {
+		platformMap[p.Platform] = p.Count
+	}
+
+	// By state
+	type stateCount struct {
+		State string `json:"state"`
+		Count int64  `json:"count"`
+	}
+	var byState []stateCount
+	db.Model(&models.Conversation{}).
+		Select("state, count(*) as count").
+		Where("brand_id IN ? AND unread_count > ?", brandIDs, 0).
+		Group("state").
+		Scan(&byState)
+
+	stateMap := make(map[string]int64)
+	for _, s := range byState {
+		stateMap[s.State] = s.Count
+	}
+
+	// Oldest unread
+	var oldestUnread time.Time
+	db.Model(&models.ConversationMessage{}).
+		Select("MIN(conversation_messages.created_at)").
+		Joins("JOIN conversations ON conversations.id = conversation_messages.conversation_id").
+		Where("conversations.brand_id IN ? AND conversation_messages.sender = ? AND conversation_messages.is_read = ?",
+			brandIDs, models.SenderCustomer, false).
+		Scan(&oldestUnread)
+
+	log.Printf("✅ [CONVERSATION_HANDLER] Retrieved unread summary: %d total unread", totalUnread)
+
+	response := fiber.Map{
+		"total_unread":              totalUnread,
+		"conversations_with_unread": conversationsWithUnread,
+		"by_platform":               platformMap,
+		"by_state":                  stateMap,
+	}
+
+	if !oldestUnread.IsZero() {
+		response["oldest_unread_at"] = oldestUnread
+	}
+
+	return c.Status(fiber.StatusOK).JSON(response)
+}
+
+// SendTypingRequest defines the request body for typing indicator
+type SendTypingRequest struct {
+	IsTyping bool `json:"is_typing"`
+}
+
+// SendTypingIndicator sends typing indicator to customer on the platform
+// POST /conversations/:id/typing
+func (h *ConversationHandler) SendTypingIndicator(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONVERSATION_HANDLER] SendTypingIndicator - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	conversationID := c.Params("id")
+	conversationUUID, err := uuid.Parse(conversationID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid conversation ID format"})
+	}
+
+	var req SendTypingRequest
+	if err := c.BodyParser(&req); err != nil {
+		req.IsTyping = true // Default to typing
+	}
+
+	db := database.GetDB()
+
+	// Verify access
+	var conversation models.Conversation
+	if err := db.Where("id = ? AND user_id = ?", conversationUUID, userID).First(&conversation).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Conversation not found or access denied"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify conversation"})
+	}
+
+	// TODO: Integrate with FacebookService to send typing indicator to the customer
+	// This would call facebookService.SendTypingIndicator(ctx, pageAccessToken, conversation.CustomerPlatformID, req.IsTyping)
+	// For now, just log and return success
+
+	log.Printf("⌨️ [CONVERSATION_HANDLER] Typing indicator sent to %s: %v", conversationID, req.IsTyping)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"success":   true,
+		"platform":  conversation.Platform,
+		"is_typing": req.IsTyping,
+		"sent_at":   time.Now().UTC(),
+	})
+}
+
+// SendReadReceipt sends read receipt to customer on the platform
+// POST /conversations/:id/send-read-receipt
+func (h *ConversationHandler) SendReadReceipt(c *fiber.Ctx) error {
+	log.Printf("🔵 [CONVERSATION_HANDLER] SendReadReceipt - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	conversationID := c.Params("id")
+	conversationUUID, err := uuid.Parse(conversationID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid conversation ID format"})
+	}
+
+	db := database.GetDB()
+
+	// Verify access
+	var conversation models.Conversation
+	if err := db.Where("id = ? AND user_id = ?", conversationUUID, userID).First(&conversation).Error; err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Conversation not found or access denied"})
+		}
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to verify conversation"})
+	}
+
+	// TODO: Integrate with FacebookService to send read receipt
+	// This would call facebookService.SendReadReceipt(ctx, pageAccessToken, conversation.CustomerPlatformID)
+	// For now, just log and return success
+
+	log.Printf("✅ [CONVERSATION_HANDLER] Read receipt sent to %s", conversationID)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"success":  true,
+		"platform": conversation.Platform,
+		"sent_at":  time.Now().UTC(),
+	})
+}

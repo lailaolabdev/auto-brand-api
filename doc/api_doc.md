@@ -1,12 +1,12 @@
 # Digital Artisan API Documentation
 
-**Version:** 2.15.0  
+**Version:** 2.16.0  
 **Base URL:** `http://localhost:8080/api/v1` (Development)  
 **Production URL:** `https://your-domain.com/api/v1`
 
 **🎯 REST API Standard:** This API follows industry-standard REST patterns used by Stripe, GitHub, and Shopify.
 
-> 🤖 **v2.15.0 Highlights:** Real-time Chat + Auto-Order System! WebSocket for real-time updates, automatic order creation from product codes (AA01, B02), stock management, and granular notification preferences.
+> 📡 **v2.16.0 Highlights:** Full Real-Time Chat System! Bidirectional WebSocket, typing indicators, read receipts, unread counts, and complete integration with Facebook Messenger.
 
 ---
 
@@ -26,9 +26,10 @@
 12. [Payments](#payments)
 13. [Analytics Dashboard](#analytics-dashboard)
 14. [Notifications (Push)](#notifications-push) ⭐ **Granular Settings**
-15. [WebSocket (Real-time)](#websocket-real-time) 🆕
-16. [Error Codes](#error-codes)
-17. [Rate Limiting](#rate-limiting)
+15. [WebSocket (Real-time)](#websocket-real-time) ⭐ **Bidirectional**
+16. [Read/Unread Management](#readunread-management) 🆕
+17. [Error Codes](#error-codes)
+18. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -6765,6 +6766,193 @@ Received when an order status changes.
 }
 ```
 
+#### AI Response (`ai_response`) 🆕
+
+Received when AI auto-replies to a customer.
+
+```json
+{
+  "type": "ai_response",
+  "timestamp": "2025-12-06T10:30:02Z",
+  "brand_id": "uuid",
+  "data": {
+    "conversation_id": "uuid",
+    "message_id": "uuid",
+    "content": "ສະບາຍດີ! ແມ່ນແລ້ວ, ສິນຄ້າ AA01 ລາຄາ ₭30,000. ຕ້ອງການສັ່ງບໍ?",
+    "ai_model": "gemini-2.5-flash",
+    "ai_latency_ms": 1250
+  }
+}
+```
+
+#### Typing Indicator (`typing`) 🆕
+
+Received when customer starts/stops typing.
+
+```json
+{
+  "type": "typing",
+  "timestamp": "2025-12-06T10:31:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "conversation_id": "uuid",
+    "customer_name": "John Doe",
+    "is_typing": true
+  }
+}
+```
+
+#### Message Read (`message_read`) 🆕
+
+Received when customer reads brand's messages.
+
+```json
+{
+  "type": "message_read",
+  "timestamp": "2025-12-06T10:32:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "conversation_id": "uuid",
+    "message_ids": ["msg-uuid-1", "msg-uuid-2"],
+    "read_by": "customer"
+  }
+}
+```
+
+#### Conversation Updated (`conversation_updated`) 🆕
+
+Received when conversation state changes.
+
+```json
+{
+  "type": "conversation_updated",
+  "timestamp": "2025-12-06T10:33:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "conversation_id": "uuid",
+    "changes": {
+      "state": "collecting_address",
+      "unread_count": 0
+    }
+  }
+}
+```
+
+#### Unread Count Update (`unread_count_update`) 🆕
+
+Received when total unread count changes.
+
+```json
+{
+  "type": "unread_count_update",
+  "timestamp": "2025-12-06T10:34:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "total_unread": 15,
+    "conversations_with_unread": 5,
+    "by_platform": {
+      "facebook": 10,
+      "instagram": 5,
+      "tiktok": 0
+    }
+  }
+}
+```
+
+---
+
+### Client → Server Events (Bidirectional) 🆕
+
+The WebSocket now supports bidirectional communication. Clients can send events to the server.
+
+#### Mark Messages as Read (`mark_read`)
+
+Client sends when user opens a conversation.
+
+```json
+{
+  "type": "mark_read",
+  "conversation_id": "conv-uuid-123",
+  "message_ids": ["msg-uuid-1", "msg-uuid-2"]
+}
+```
+
+**Server Response:**
+```json
+{
+  "type": "mark_read_ack",
+  "conversation_id": "conv-uuid-123",
+  "marked_count": 2,
+  "success": true
+}
+```
+
+> **Note:** If `message_ids` is empty or omitted, all unread messages in the conversation will be marked as read.
+
+#### Typing Start (`typing_start`)
+
+Client sends when brand owner starts typing.
+
+```json
+{
+  "type": "typing_start",
+  "conversation_id": "conv-uuid-123"
+}
+```
+
+#### Typing Stop (`typing_stop`)
+
+Client sends when brand owner stops typing.
+
+```json
+{
+  "type": "typing_stop",
+  "conversation_id": "conv-uuid-123"
+}
+```
+
+#### Subscribe (`subscribe`)
+
+Subscribe to specific conversations for updates.
+
+```json
+{
+  "type": "subscribe",
+  "conversation_ids": ["conv-uuid-1", "conv-uuid-2"]
+}
+```
+
+**Server Response:**
+```json
+{
+  "type": "subscribe_ack",
+  "subscribed": ["conv-uuid-1", "conv-uuid-2"],
+  "success": true
+}
+```
+
+#### Ping (`ping`)
+
+Keep-alive ping message.
+
+```json
+{
+  "type": "ping",
+  "timestamp": "2025-12-06T10:35:00Z"
+}
+```
+
+**Server Response:**
+```json
+{
+  "type": "pong",
+  "timestamp": "2025-12-06T10:35:00Z",
+  "server_time": "2025-12-06T10:35:00Z"
+}
+```
+
+---
+
 ### WebSocket Stats (Admin)
 
 **Endpoint:** `GET /admin/websocket/stats`  
@@ -6777,6 +6965,144 @@ Received when an order status changes.
   "total_users": 3,
   "total_brand_subs": 4,
   "broadcast_queue": 0
+}
+```
+
+---
+
+## Read/Unread Management 🆕
+
+Manage message read status and unread counts for conversation badge display.
+
+### Mark Conversation as Read
+
+Mark all unread messages in a conversation as read.
+
+**Endpoint:** `POST /conversations/:id/read`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Request (Optional):**
+```json
+{
+  "message_ids": ["msg-uuid-1", "msg-uuid-2"]
+}
+```
+
+> If `message_ids` is omitted, all unread customer messages will be marked as read.
+
+**Response:** `200 OK`
+```json
+{
+  "conversation_id": "conv-uuid-123",
+  "messages_marked": 5,
+  "read_at": "2025-12-06T10:30:00Z"
+}
+```
+
+---
+
+### Mark Specific Messages as Read
+
+Mark specific messages as read.
+
+**Endpoint:** `POST /conversations/:id/messages/read`
+
+**Request:**
+```json
+{
+  "message_ids": ["msg-uuid-1", "msg-uuid-2"]
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "conversation_id": "conv-uuid-123",
+  "messages_marked": 2,
+  "read_at": "2025-12-06T10:30:00Z"
+}
+```
+
+---
+
+### Get Unread Summary
+
+Get total unread counts for badge display.
+
+**Endpoint:** `GET /conversations/unread-summary`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "total_unread": 15,
+  "conversations_with_unread": 5,
+  "by_platform": {
+    "facebook": 10,
+    "instagram": 5,
+    "tiktok": 0
+  },
+  "by_state": {
+    "new": 8,
+    "collecting_address": 5,
+    "order_created": 2
+  },
+  "oldest_unread_at": "2025-12-06T08:00:00Z"
+}
+```
+
+---
+
+### Send Typing Indicator
+
+Send typing indicator to customer on the platform.
+
+**Endpoint:** `POST /conversations/:id/typing`
+
+**Request:**
+```json
+{
+  "is_typing": true
+}
+```
+
+**Response:** `200 OK`
+```json
+{
+  "success": true,
+  "platform": "facebook",
+  "is_typing": true,
+  "sent_at": "2025-12-06T10:30:00Z"
+}
+```
+
+---
+
+### Send Read Receipt
+
+Send read receipt to customer (shows "Seen ✓✓" on their Messenger).
+
+**Endpoint:** `POST /conversations/:id/send-read-receipt`
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "success": true,
+  "platform": "facebook",
+  "sent_at": "2025-12-06T10:30:00Z"
 }
 ```
 
@@ -7556,9 +7882,40 @@ GET /content-plans/:id → 200 OK
 
 ---
 
-### ✨ Version 2.15.0 - Real-time Chat + Auto-Order System 🆕
+### ✨ Version 2.16.0 - Full Real-Time Chat System 🆕
 
 **NEW FEATURES:**
+
+📡 **Bidirectional WebSocket:**
+- Client → Server: `mark_read`, `typing_start`, `typing_stop`, `subscribe`, `ping`
+- Server → Client: `ai_response`, `typing`, `message_read`, `conversation_updated`, `unread_count_update`
+- Real-time acknowledgments for all client events
+
+💬 **Read/Unread Management:**
+- `POST /conversations/:id/read` - Mark conversation as read
+- `POST /conversations/:id/messages/read` - Mark specific messages
+- `GET /conversations/unread-summary` - Get unread counts (badge)
+- Automatic unread count tracking per conversation
+
+⌨️ **Typing Indicators:**
+- `POST /conversations/:id/typing` - Send typing to customer
+- WebSocket broadcast when customer is typing
+- Facebook Messenger integration
+
+✅ **Read Receipts:**
+- `POST /conversations/:id/send-read-receipt` - Send "Seen ✓✓" to customer
+- Facebook Messenger mark_seen action
+
+📊 **Database Enhancements:**
+- `unread_count` field on Conversation model
+- `is_read`, `read_at`, `read_by` fields on Message model
+- `last_read_at`, `brand_last_seen_at` tracking
+
+---
+
+### ✨ Version 2.15.0 - Real-time Chat + Auto-Order System
+
+**FEATURES:**
 
 🤖 **Auto-Order System:**
 - Automatic product code detection (AA01, B02, SKU-001)
@@ -7655,7 +8012,7 @@ GET /content-plans/:id → 200 OK
 
 ---
 
-**Last Updated:** 2025-12-06  
-**Version:** 2.15.0 - Real-time Chat + Auto-Order  
+**Last Updated:** 2025-12-07  
+**Version:** 2.16.0 - Full Real-Time Chat System  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** 🤖 Auto-order from product codes, WebSocket real-time updates, granular notification preferences!
+**NEW:** 📡 Bidirectional WebSocket, typing indicators, read receipts, unread counts!

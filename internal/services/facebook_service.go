@@ -831,3 +831,91 @@ type FacebookUserInfo struct {
 	Name  string `json:"name"`
 	Email string `json:"email,omitempty"`
 }
+
+// ====== Real-time Communication Methods ======
+
+// SenderActionType represents Facebook Messenger sender actions
+type SenderActionType string
+
+const (
+	SenderActionTypingOn  SenderActionType = "typing_on"
+	SenderActionTypingOff SenderActionType = "typing_off"
+	SenderActionMarkSeen  SenderActionType = "mark_seen"
+)
+
+// SendTypingIndicator sends typing indicator to a user on Messenger
+func (s *FacebookService) SendTypingIndicator(ctx context.Context, pageAccessToken, recipientID string, isTyping bool) error {
+	log.Printf("🔵 [FACEBOOK] Sending typing indicator to %s (typing: %v)", recipientID, isTyping)
+
+	url := fmt.Sprintf("%s/me/messages", s.GraphAPIBaseURL())
+
+	action := SenderActionTypingOn
+	if !isTyping {
+		action = SenderActionTypingOff
+	}
+
+	payload := map[string]interface{}{
+		"recipient":     map[string]string{"id": recipientID},
+		"sender_action": string(action),
+	}
+	jsonPayload, _ := json.Marshal(payload)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonPayload))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		log.Printf("🔴 [FACEBOOK] Typing indicator failed: %s", string(body))
+		return fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	log.Printf("✅ [FACEBOOK] Typing indicator sent to %s", recipientID)
+	return nil
+}
+
+// SendReadReceipt sends read receipt (mark_seen) to a user on Messenger
+func (s *FacebookService) SendReadReceipt(ctx context.Context, pageAccessToken, recipientID string) error {
+	log.Printf("🔵 [FACEBOOK] Sending read receipt to %s", recipientID)
+
+	url := fmt.Sprintf("%s/me/messages", s.GraphAPIBaseURL())
+
+	payload := map[string]interface{}{
+		"recipient":     map[string]string{"id": recipientID},
+		"sender_action": string(SenderActionMarkSeen),
+	}
+	jsonPayload, _ := json.Marshal(payload)
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonPayload))
+	if err != nil {
+		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", pageAccessToken))
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("failed to send request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		log.Printf("🔴 [FACEBOOK] Read receipt failed: %s", string(body))
+		return fmt.Errorf("facebook API error: %s", string(body))
+	}
+
+	log.Printf("✅ [FACEBOOK] Read receipt sent to %s", recipientID)
+	return nil
+}

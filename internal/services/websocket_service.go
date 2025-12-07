@@ -14,15 +14,31 @@ import (
 type WebSocketMessageType string
 
 const (
-	WSTypeNewMessage     WebSocketMessageType = "new_message"  // New chat message from customer
-	WSTypeNewComment     WebSocketMessageType = "new_comment"  // New comment on post
-	WSTypeNewOrder       WebSocketMessageType = "new_order"    // New order (auto or manual)
-	WSTypeOrderUpdate    WebSocketMessageType = "order_update" // Order status changed
-	WSTypeConversation   WebSocketMessageType = "conversation" // Conversation update
-	WSTypeTypingStart    WebSocketMessageType = "typing_start" // Customer is typing
-	WSTypeTypingStop     WebSocketMessageType = "typing_stop"  // Customer stopped typing
-	WSTypeConnectionTest WebSocketMessageType = "ping"         // Connection test
-	WSTypeError          WebSocketMessageType = "error"        // Error message
+	// Server → Client Events
+	WSTypeNewMessage         WebSocketMessageType = "new_message"          // New chat message from customer
+	WSTypeNewComment         WebSocketMessageType = "new_comment"          // New comment on post
+	WSTypeAIResponse         WebSocketMessageType = "ai_response"          // AI auto-reply
+	WSTypeNewOrder           WebSocketMessageType = "new_order"            // New order (auto or manual)
+	WSTypeOrderUpdate        WebSocketMessageType = "order_update"         // Order status changed
+	WSTypeConversation       WebSocketMessageType = "conversation"         // Conversation update
+	WSTypeConversationUpdate WebSocketMessageType = "conversation_updated" // Conversation state changed
+	WSTypeTyping             WebSocketMessageType = "typing"               // Customer typing status
+	WSTypeTypingStart        WebSocketMessageType = "typing_start"         // Customer is typing
+	WSTypeTypingStop         WebSocketMessageType = "typing_stop"          // Customer stopped typing
+	WSTypeMessageRead        WebSocketMessageType = "message_read"         // Customer read our messages
+	WSTypeUnreadCount        WebSocketMessageType = "unread_count_update"  // Unread count changed
+	WSTypeHeartbeat          WebSocketMessageType = "heartbeat"            // Server heartbeat
+	WSTypePong               WebSocketMessageType = "pong"                 // Pong response
+	WSTypeConnected          WebSocketMessageType = "connected"            // Connection established
+	WSTypeError              WebSocketMessageType = "error"                // Error message
+
+	// Client → Server Events (handled by handler)
+	WSTypeMarkRead    WebSocketMessageType = "mark_read"    // Mark messages as read
+	WSTypeTypingBrand WebSocketMessageType = "typing_start" // Brand owner typing
+	WSTypeTypingStop2 WebSocketMessageType = "typing_stop"  // Brand owner stopped typing
+	WSTypeSubscribe   WebSocketMessageType = "subscribe"    // Subscribe to conversation
+	WSTypeUnsubscribe WebSocketMessageType = "unsubscribe"  // Unsubscribe from conversation
+	WSTypePing        WebSocketMessageType = "ping"         // Client ping
 )
 
 // WebSocketMessage is the message format for WebSocket communication
@@ -305,4 +321,67 @@ func (h *WebSocketHub) GetStats() map[string]interface{} {
 		"total_brand_subs": len(h.brandSubscriptions),
 		"broadcast_queue":  len(h.broadcast),
 	}
+}
+
+// ========== NEW: Enhanced Event Broadcasters ==========
+
+// SendTypingIndicator broadcasts typing status from customer
+func (h *WebSocketHub) SendTypingIndicator(brandID uuid.UUID, conversationID, customerName string, isTyping bool) {
+	h.BroadcastToBrand(brandID, &WebSocketMessage{
+		Type: WSTypeTyping,
+		Data: map[string]interface{}{
+			"conversation_id": conversationID,
+			"customer_name":   customerName,
+			"is_typing":       isTyping,
+		},
+	})
+}
+
+// SendMessageRead broadcasts when customer reads brand's messages
+func (h *WebSocketHub) SendMessageRead(brandID uuid.UUID, conversationID string, messageIDs []string, readBy string) {
+	h.BroadcastToBrand(brandID, &WebSocketMessage{
+		Type: WSTypeMessageRead,
+		Data: map[string]interface{}{
+			"conversation_id": conversationID,
+			"message_ids":     messageIDs,
+			"read_by":         readBy,
+		},
+	})
+}
+
+// SendConversationUpdated broadcasts when conversation state changes
+func (h *WebSocketHub) SendConversationUpdated(brandID uuid.UUID, conversationID string, changes map[string]interface{}) {
+	h.BroadcastToBrand(brandID, &WebSocketMessage{
+		Type: WSTypeConversationUpdate,
+		Data: map[string]interface{}{
+			"conversation_id": conversationID,
+			"changes":         changes,
+		},
+	})
+}
+
+// SendUnreadCountUpdate broadcasts updated unread counts
+func (h *WebSocketHub) SendUnreadCountUpdate(brandID uuid.UUID, totalUnread int, conversationsWithUnread int, byPlatform map[string]int) {
+	h.BroadcastToBrand(brandID, &WebSocketMessage{
+		Type: WSTypeUnreadCount,
+		Data: map[string]interface{}{
+			"total_unread":              totalUnread,
+			"conversations_with_unread": conversationsWithUnread,
+			"by_platform":               byPlatform,
+		},
+	})
+}
+
+// SendAIResponse broadcasts AI auto-reply
+func (h *WebSocketHub) SendAIResponse(brandID uuid.UUID, conversationID, messageID, content, aiModel string, latencyMs int) {
+	h.BroadcastToBrand(brandID, &WebSocketMessage{
+		Type: WSTypeAIResponse,
+		Data: map[string]interface{}{
+			"conversation_id": conversationID,
+			"message_id":      messageID,
+			"content":         content,
+			"ai_model":        aiModel,
+			"ai_latency_ms":   latencyMs,
+		},
+	})
 }

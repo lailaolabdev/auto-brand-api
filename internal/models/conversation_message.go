@@ -83,7 +83,9 @@ type ConversationMessage struct {
 	DeliveryStatus *string    `gorm:"type:varchar(20)" json:"delivery_status,omitempty"` // sent, delivered, read, failed
 	DeliveredAt    *time.Time `json:"delivered_at,omitempty"`
 	ReadAt         *time.Time `json:"read_at,omitempty"`
+	ReadBy         *string    `gorm:"type:varchar(20)" json:"read_by,omitempty"` // customer, brand, ai
 	FailedReason   *string    `gorm:"type:text" json:"failed_reason,omitempty"`
+	IsRead         bool       `gorm:"default:false" json:"is_read"` // Quick check if message is read
 
 	// AI Generation Metadata
 	AIModel          *string `gorm:"type:varchar(50)" json:"ai_model,omitempty"`

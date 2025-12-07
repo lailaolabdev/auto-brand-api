@@ -85,10 +85,17 @@ type Conversation struct {
 
 	// Metrics
 	MessageCount     int        `gorm:"default:0" json:"message_count"`
+	UnreadCount      int        `gorm:"default:0" json:"unread_count"` // Unread messages for brand owner
 	LastMessageAt    *time.Time `json:"last_message_at,omitempty"`
 	LastCustomerMsg  *time.Time `json:"last_customer_msg,omitempty"` // For detecting abandoned conversations
 	FirstResponseAt  *time.Time `json:"first_response_at,omitempty"` // Response time tracking
 	ConvertedToOrder bool       `gorm:"default:false" json:"converted_to_order"`
+
+	// Read Status Tracking
+	LastReadAt         *time.Time `json:"last_read_at,omitempty"`                          // When brand owner last read
+	LastReadMessageID  *uuid.UUID `gorm:"type:uuid" json:"last_read_message_id,omitempty"` // Last message read by brand owner
+	BrandLastSeenAt    *time.Time `json:"brand_last_seen_at,omitempty"`                    // Brand owner last viewed conversation
+	CustomerLastSeenAt *time.Time `json:"customer_last_seen_at,omitempty"`                 // When customer last read our messages
 
 	// Language Detection
 	DetectedLanguage *string `gorm:"type:varchar(10)" json:"detected_language,omitempty"` // "lo", "th", "en"

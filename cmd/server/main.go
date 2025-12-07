@@ -463,10 +463,15 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Conversation management endpoints (access by conversation_id)
 	conversations := v1.Group("/conversations", authMiddleware)
-	conversations.Get("/:id", conversationHandler.GetConversation)                  // Get conversation with messages
-	conversations.Get("/:id/messages", conversationHandler.GetConversationMessages) // Get messages (paginated)
-	conversations.Patch("/:id", conversationHandler.UpdateConversation)             // Update conversation
-	conversations.Post("/:id/close", conversationHandler.CloseConversation)         // Close conversation
+	conversations.Get("/unread-summary", conversationHandler.GetUnreadSummary)        // Get unread counts (badge)
+	conversations.Get("/:id", conversationHandler.GetConversation)                    // Get conversation with messages
+	conversations.Get("/:id/messages", conversationHandler.GetConversationMessages)   // Get messages (paginated)
+	conversations.Patch("/:id", conversationHandler.UpdateConversation)               // Update conversation
+	conversations.Post("/:id/close", conversationHandler.CloseConversation)           // Close conversation
+	conversations.Post("/:id/read", conversationHandler.MarkConversationRead)         // NEW: Mark all as read
+	conversations.Post("/:id/messages/read", conversationHandler.MarkMessagesRead)    // NEW: Mark specific messages
+	conversations.Post("/:id/typing", conversationHandler.SendTypingIndicator)        // NEW: Send typing to customer
+	conversations.Post("/:id/send-read-receipt", conversationHandler.SendReadReceipt) // NEW: Send read receipt
 
 	// Order management endpoints (access by order_id)
 	orders := v1.Group("/orders", authMiddleware)

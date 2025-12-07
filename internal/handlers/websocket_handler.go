@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"log"
 	"time"
 
@@ -152,17 +153,218 @@ func (h *WebSocketHandler) writePump(client *services.WebSocketClient) {
 	}
 }
 
+// ClientMessage represents a message received from WebSocket client
+type ClientMessage struct {
+	Type            string   `json:"type"`
+	ConversationID  string   `json:"conversation_id,omitempty"`
+	ConversationIDs []string `json:"conversation_ids,omitempty"`
+	MessageIDs      []string `json:"message_ids,omitempty"`
+	Timestamp       string   `json:"timestamp,omitempty"`
+}
+
 // handleMessage processes incoming messages from clients
 func (h *WebSocketHandler) handleMessage(client *services.WebSocketClient, msg []byte) {
-	// For now, we just handle ping/pong
-	// Future: handle subscribe to specific conversation, etc.
 	log.Printf("📨 [WEBSOCKET] Received from %s: %s", client.ID, string(msg))
 
-	// Echo back for testing
+	var clientMsg ClientMessage
+	if err := json.Unmarshal(msg, &clientMsg); err != nil {
+		client.Conn.WriteJSON(fiber.Map{
+			"type":    "error",
+			"message": "Invalid message format",
+		})
+		return
+	}
+
+	switch clientMsg.Type {
+	case "ping":
+		h.handlePing(client)
+
+	case "mark_read":
+		h.handleMarkRead(client, clientMsg)
+
+	case "typing_start":
+		h.handleTypingStart(client, clientMsg.ConversationID)
+
+	case "typing_stop":
+		h.handleTypingStop(client, clientMsg.ConversationID)
+
+	case "subscribe":
+		h.handleSubscribe(client, clientMsg.ConversationIDs)
+
+	case "unsubscribe":
+		h.handleUnsubscribe(client, clientMsg.ConversationIDs)
+
+	default:
+		client.Conn.WriteJSON(fiber.Map{
+			"type":    "error",
+			"message": "Unknown message type: " + clientMsg.Type,
+		})
+	}
+}
+
+// handlePing responds to client ping
+func (h *WebSocketHandler) handlePing(client *services.WebSocketClient) {
 	client.Conn.WriteJSON(fiber.Map{
-		"type": "pong",
-		"time": time.Now().UTC(),
+		"type":        "pong",
+		"timestamp":   time.Now().UTC(),
+		"server_time": time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// handleMarkRead marks messages as read and updates conversation
+func (h *WebSocketHandler) handleMarkRead(client *services.WebSocketClient, msg ClientMessage) {
+	if msg.ConversationID == "" {
+		client.Conn.WriteJSON(fiber.Map{
+			"type":    "error",
+			"message": "conversation_id is required",
+		})
+		return
+	}
+
+	convID, err := uuid.Parse(msg.ConversationID)
+	if err != nil {
+		client.Conn.WriteJSON(fiber.Map{
+			"type":    "error",
+			"message": "Invalid conversation_id",
+		})
+		return
+	}
+
+	db := database.GetDB()
+
+	// Verify user owns this conversation's brand
+	var conv models.Conversation
+	if err := db.First(&conv, convID).Error; err != nil {
+		client.Conn.WriteJSON(fiber.Map{
+			"type":    "error",
+			"message": "Conversation not found",
+		})
+		return
+	}
+
+	// Check if user owns the brand
+	hasAccess := false
+	for _, brandID := range client.BrandIDs {
+		if brandID == conv.BrandID {
+			hasAccess = true
+			break
+		}
+	}
+	if !hasAccess {
+		client.Conn.WriteJSON(fiber.Map{
+			"type":    "error",
+			"message": "Access denied",
+		})
+		return
+	}
+
+	now := time.Now().UTC()
+	markedCount := 0
+
+	// If specific message IDs provided, mark only those
+	if len(msg.MessageIDs) > 0 {
+		messageUUIDs := make([]uuid.UUID, 0)
+		for _, id := range msg.MessageIDs {
+			if uid, err := uuid.Parse(id); err == nil {
+				messageUUIDs = append(messageUUIDs, uid)
+			}
+		}
+
+		if len(messageUUIDs) > 0 {
+			result := db.Model(&models.ConversationMessage{}).
+				Where("id IN ? AND conversation_id = ? AND is_read = ?", messageUUIDs, convID, false).
+				Updates(map[string]interface{}{
+					"is_read": true,
+					"read_at": now,
+					"read_by": "brand",
+				})
+			markedCount = int(result.RowsAffected)
+		}
+	} else {
+		// Mark all unread messages from customer as read
+		result := db.Model(&models.ConversationMessage{}).
+			Where("conversation_id = ? AND sender = ? AND is_read = ?", convID, models.SenderCustomer, false).
+			Updates(map[string]interface{}{
+				"is_read": true,
+				"read_at": now,
+				"read_by": "brand",
+			})
+		markedCount = int(result.RowsAffected)
+	}
+
+	// Update conversation unread count and last read time
+	db.Model(&conv).Updates(map[string]interface{}{
+		"unread_count":       0,
+		"last_read_at":       now,
+		"brand_last_seen_at": now,
+	})
+
+	// Send acknowledgment
+	client.Conn.WriteJSON(fiber.Map{
+		"type":            "mark_read_ack",
+		"conversation_id": msg.ConversationID,
+		"marked_count":    markedCount,
+		"success":         true,
+	})
+
+	log.Printf("✅ [WEBSOCKET] Marked %d messages as read in conversation %s", markedCount, msg.ConversationID)
+}
+
+// handleTypingStart notifies that brand owner is typing
+func (h *WebSocketHandler) handleTypingStart(client *services.WebSocketClient, conversationID string) {
+	if conversationID == "" {
+		return
+	}
+
+	convID, err := uuid.Parse(conversationID)
+	if err != nil {
+		return
+	}
+
+	db := database.GetDB()
+	var conv models.Conversation
+	if err := db.First(&conv, convID).Error; err != nil {
+		return
+	}
+
+	// TODO: Send typing indicator to Facebook/Instagram via their API
+	// This would call facebookService.SendTypingIndicator()
+
+	log.Printf("⌨️ [WEBSOCKET] Brand owner typing in conversation %s", conversationID)
+}
+
+// handleTypingStop notifies that brand owner stopped typing
+func (h *WebSocketHandler) handleTypingStop(client *services.WebSocketClient, conversationID string) {
+	if conversationID == "" {
+		return
+	}
+
+	log.Printf("⌨️ [WEBSOCKET] Brand owner stopped typing in conversation %s", conversationID)
+}
+
+// handleSubscribe subscribes client to specific conversations
+func (h *WebSocketHandler) handleSubscribe(client *services.WebSocketClient, conversationIDs []string) {
+	// For now, clients are auto-subscribed to all their brands
+	// This could be extended to filter specific conversations
+
+	client.Conn.WriteJSON(fiber.Map{
+		"type":       "subscribe_ack",
+		"subscribed": conversationIDs,
+		"success":    true,
+	})
+
+	log.Printf("📡 [WEBSOCKET] Client %s subscribed to %d conversations", client.ID, len(conversationIDs))
+}
+
+// handleUnsubscribe unsubscribes client from specific conversations
+func (h *WebSocketHandler) handleUnsubscribe(client *services.WebSocketClient, conversationIDs []string) {
+	client.Conn.WriteJSON(fiber.Map{
+		"type":         "unsubscribe_ack",
+		"unsubscribed": conversationIDs,
+		"success":      true,
+	})
+
+	log.Printf("📡 [WEBSOCKET] Client %s unsubscribed from %d conversations", client.ID, len(conversationIDs))
 }
 
 // GetStats returns WebSocket statistics

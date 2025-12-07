@@ -6668,10 +6668,193 @@ Connect to receive real-time updates for your brands: new messages, comments, an
 
 **Endpoint:** `ws://localhost:8080/ws?token=YOUR_JWT_TOKEN`
 
-**Authentication:** Pass JWT token as query parameter.
+| Environment | URL |
+|-------------|-----|
+| Development | `ws://localhost:8080/ws?token=<JWT>` |
+| Production (HTTP) | `ws://your-domain.com/ws?token=<JWT>` |
+| Production (HTTPS) | `wss://your-domain.com/ws?token=<JWT>` |
+
+⚠️ **Important:** 
+- The `token` query parameter is **REQUIRED**
+- Use `ws://` for HTTP servers, `wss://` for HTTPS servers
+- Token must be a valid JWT access token (not refresh token)
+- Token is the same one used in `Authorization: Bearer <token>` for REST APIs
+
+### Connection Response
+
+**Success:**
+```json
+{
+  "type": "connected",
+  "message": "WebSocket connected successfully",
+  "user_id": "user-uuid",
+  "brands": 3
+}
+```
+
+**Error (No Token):**
+```json
+{
+  "type": "error",
+  "code": "NO_TOKEN",
+  "message": "Authorization token required",
+  "hint": "Pass JWT access token as query parameter: ws://host/ws?token=YOUR_TOKEN"
+}
+```
+
+**Error (Token Expired):**
+```json
+{
+  "type": "error",
+  "code": "TOKEN_EXPIRED",
+  "message": "Invalid or expired token",
+  "hint": "Token has expired. Get a new token from /auth/refresh-token"
+}
+```
+
+**Error (Invalid Signature):**
+```json
+{
+  "type": "error",
+  "code": "INVALID_SIGNATURE",
+  "message": "Invalid or expired token",
+  "hint": "Token signature is invalid. Ensure using correct JWT secret"
+}
+```
+
+**Error (Malformed Token):**
+```json
+{
+  "type": "error",
+  "code": "MALFORMED_TOKEN",
+  "message": "Invalid or expired token",
+  "hint": "Token format is invalid. Ensure passing a valid JWT"
+}
+```
+
+### Error Codes Reference
+
+| Code | Meaning | Solution |
+|------|---------|----------|
+| `NO_TOKEN` | No token in URL | Add `?token=YOUR_JWT` to WebSocket URL |
+| `TOKEN_EXPIRED` | JWT has expired | Call `/auth/refresh-token` to get new tokens |
+| `INVALID_SIGNATURE` | Wrong JWT secret | Ensure backend JWT_SECRET matches token |
+| `MALFORMED_TOKEN` | Invalid JWT format | Check token is a valid JWT string |
+| `INVALID_TOKEN` | Token validation failed | Get fresh token from auth flow |
+| `INVALID_USER` | User ID missing in token | Re-authenticate user |
+
+### Flutter/Dart Example
+
+```dart
+import 'dart:convert';
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+class ChatWebSocketService {
+  WebSocketChannel? _channel;
+  String? _accessToken;
+  
+  // Connect to WebSocket
+  Future<void> connect(String accessToken) async {
+    _accessToken = accessToken;
+    
+    // Build URL with token as query parameter
+    final uri = Uri.parse(
+      'ws://localhost:8080/ws?token=$accessToken'  // or wss:// for production
+    );
+    
+    try {
+      _channel = WebSocketChannel.connect(uri);
+      
+      // Listen to messages
+      _channel!.stream.listen(
+        (data) {
+          final message = jsonDecode(data);
+          print('Received: $message');
+          _handleMessage(message);
+        },
+        onError: (error) {
+          print('WebSocket error: $error');
+        },
+        onDone: () {
+          print('WebSocket closed');
+          _reconnect();  // Auto-reconnect
+        },
+      );
+    } catch (e) {
+      print('Failed to connect: $e');
+    }
+  }
+  
+  void _handleMessage(Map<String, dynamic> message) {
+    switch (message['type']) {
+      case 'connected':
+        print('✅ Connected! Brands: ${message['brands']}');
+        break;
+      case 'new_message':
+        // Handle new customer message
+        final data = message['data'];
+        print('New message from ${data['customer_name']}: ${data['message']}');
+        break;
+      case 'new_order':
+        // Handle new order
+        break;
+      case 'error':
+        print('❌ Error: ${message['message']}');
+        break;
+    }
+  }
+  
+  // Send message to server
+  void send(Map<String, dynamic> data) {
+    if (_channel != null) {
+      _channel!.sink.add(jsonEncode(data));
+    }
+  }
+  
+  // Mark messages as read
+  void markAsRead(String conversationId, [List<String>? messageIds]) {
+    send({
+      'type': 'mark_read',
+      'conversation_id': conversationId,
+      if (messageIds != null) 'message_ids': messageIds,
+    });
+  }
+  
+  // Send typing indicator
+  void sendTyping(String conversationId, bool isTyping) {
+    send({
+      'type': isTyping ? 'typing_start' : 'typing_stop',
+      'conversation_id': conversationId,
+    });
+  }
+  
+  // Ping to keep connection alive
+  void ping() {
+    send({
+      'type': 'ping',
+      'timestamp': DateTime.now().toIso8601String(),
+    });
+  }
+  
+  void _reconnect() {
+    Future.delayed(Duration(seconds: 3), () {
+      if (_accessToken != null) {
+        connect(_accessToken!);
+      }
+    });
+  }
+  
+  void disconnect() {
+    _channel?.sink.close();
+  }
+}
+```
+
+### JavaScript Example
 
 ```javascript
 // JavaScript Example
+const accessToken = 'your-jwt-access-token';
 const ws = new WebSocket('ws://localhost:8080/ws?token=' + accessToken);
 
 ws.onopen = () => {
@@ -6681,6 +6864,10 @@ ws.onopen = () => {
 ws.onmessage = (event) => {
   const message = JSON.parse(event.data);
   console.log('Received:', message);
+  
+  if (message.type === 'connected') {
+    console.log('✅ Connected! Brands:', message.brands);
+  }
 };
 
 ws.onerror = (error) => {
@@ -6690,6 +6877,80 @@ ws.onerror = (error) => {
 ws.onclose = () => {
   console.log('Disconnected');
 };
+
+// Send mark_read event
+ws.send(JSON.stringify({
+  type: 'mark_read',
+  conversation_id: 'conv-uuid-123'
+}));
+```
+
+### Troubleshooting
+
+| Error Code | Cause | Solution |
+|------------|-------|----------|
+| `NO_TOKEN` | Missing `?token=` parameter | Add `?token=YOUR_JWT` to URL |
+| `TOKEN_EXPIRED` | JWT access token expired | Call `/auth/refresh-token` first |
+| `INVALID_SIGNATURE` | Token signed with different secret | Check JWT_SECRET env var |
+| `MALFORMED_TOKEN` | Token is not valid JWT | Check token format, no extra spaces |
+| `INVALID_TOKEN` | Token validation failed | Get fresh token from auth flow |
+| Connection closes immediately | Server rejected connection | Check server logs for detailed error |
+| `ws://` connection fails | Server uses HTTPS | Change to `wss://` for secure connections |
+
+### Debug Checklist
+
+```dart
+// 1. First verify token works with REST API
+final testResponse = await http.get(
+  Uri.parse('$baseUrl/api/v1/me'),
+  headers: {'Authorization': 'Bearer $accessToken'},
+);
+print('Token test: ${testResponse.statusCode}');  // Should be 200
+
+// 2. Check token is not empty
+print('Token length: ${accessToken.length}');  // Should be ~200+ chars
+
+// 3. Check token format (should start with "eyJ")
+print('Token prefix: ${accessToken.substring(0, 10)}');
+
+// 4. Connect WebSocket with logging
+print('Connecting to: ws://localhost:8080/ws?token=${accessToken.substring(0, 20)}...');
+```
+
+### Server Log Examples
+
+When debugging, check your server logs for detailed error messages:
+
+```
+# ✅ Success
+🔵 [WEBSOCKET] Validating token: eyJhbGciOi...iIsInR5cCI (length: 245)
+✅ [WEBSOCKET] Token validated for user: 550e8400-e29b-41d4-a716-446655440000
+✅ [WEBSOCKET] Client registered: abc123 (user: 550e84..., brands: 2)
+
+# ❌ No token
+🔴 [WEBSOCKET] Connection rejected: no token provided in query parameter
+   💡 Frontend should connect with: ws://host/ws?token=<JWT_ACCESS_TOKEN>
+
+# ❌ Expired token
+🔴 [WEBSOCKET] Connection rejected: token EXPIRED
+   📝 Token preview: eyJhbGciOi...iIsInR5cCI
+   💡 Hint: Token has expired. Get a new token from /auth/refresh-token
+
+# ❌ Invalid signature
+🔴 [WEBSOCKET] Connection rejected: invalid SIGNATURE (wrong secret?)
+   📝 Token preview: eyJhbGciOi...iIsInR5cCI
+   💡 Hint: Token signature is invalid. Ensure using correct JWT secret
+```
+
+### Testing Connection
+
+```bash
+# Test with wscat (install: npm install -g wscat)
+wscat -c "ws://localhost:8080/ws?token=YOUR_JWT_TOKEN"
+
+# You should see:
+# Connected (press CTRL+C to quit)
+# < {"type":"connected","message":"WebSocket connected successfully",...}
 ```
 
 ### Message Types

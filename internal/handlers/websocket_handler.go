@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
@@ -13,6 +14,11 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
+
+// contains checks if s contains substr (case insensitive)
+func contains(s, substr string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
+}
 
 // WebSocketHandler handles WebSocket connections
 type WebSocketHandler struct {
@@ -33,28 +39,81 @@ func (h *WebSocketHandler) Upgrade(c *websocket.Conn) {
 	// Get token from query parameter (can't use headers in WebSocket)
 	token := c.Query("token")
 	if token == "" {
-		log.Printf("🔴 [WEBSOCKET] Connection rejected: no token")
-		c.WriteJSON(fiber.Map{"type": "error", "message": "Authorization token required"})
+		log.Printf("🔴 [WEBSOCKET] Connection rejected: no token provided in query parameter")
+		log.Printf("   💡 Frontend should connect with: ws://host/ws?token=<JWT_ACCESS_TOKEN>")
+		c.WriteJSON(fiber.Map{
+			"type":    "error",
+			"code":    "NO_TOKEN",
+			"message": "Authorization token required",
+			"hint":    "Pass JWT access token as query parameter: ws://host/ws?token=YOUR_TOKEN",
+		})
 		c.Close()
 		return
 	}
 
+	// Log token info for debugging (first/last few chars only for security)
+	tokenPreview := token
+	if len(token) > 20 {
+		tokenPreview = token[:10] + "..." + token[len(token)-10:]
+	}
+	log.Printf("🔵 [WEBSOCKET] Validating token: %s (length: %d)", tokenPreview, len(token))
+
 	// Validate JWT token
 	claims, err := utils.ValidateToken(token, h.jwtSecret)
 	if err != nil {
-		log.Printf("🔴 [WEBSOCKET] Connection rejected: invalid token")
-		c.WriteJSON(fiber.Map{"type": "error", "message": "Invalid or expired token"})
+		// Detailed error logging
+		errMsg := err.Error()
+		var errorCode, hint string
+
+		switch {
+		case contains(errMsg, "expired"):
+			errorCode = "TOKEN_EXPIRED"
+			hint = "Token has expired. Get a new token from /auth/refresh-token"
+			log.Printf("🔴 [WEBSOCKET] Connection rejected: token EXPIRED")
+		case contains(errMsg, "signature"):
+			errorCode = "INVALID_SIGNATURE"
+			hint = "Token signature is invalid. Ensure using correct JWT secret"
+			log.Printf("🔴 [WEBSOCKET] Connection rejected: invalid SIGNATURE (wrong secret?)")
+		case contains(errMsg, "malformed"):
+			errorCode = "MALFORMED_TOKEN"
+			hint = "Token format is invalid. Ensure passing a valid JWT"
+			log.Printf("🔴 [WEBSOCKET] Connection rejected: MALFORMED token")
+		case contains(errMsg, "invalid"):
+			errorCode = "INVALID_TOKEN"
+			hint = "Token is invalid"
+			log.Printf("🔴 [WEBSOCKET] Connection rejected: INVALID token")
+		default:
+			errorCode = "TOKEN_ERROR"
+			hint = "Token validation failed"
+			log.Printf("🔴 [WEBSOCKET] Connection rejected: %v", err)
+		}
+
+		log.Printf("   📝 Token preview: %s", tokenPreview)
+		log.Printf("   💡 Hint: %s", hint)
+
+		c.WriteJSON(fiber.Map{
+			"type":    "error",
+			"code":    errorCode,
+			"message": "Invalid or expired token",
+			"hint":    hint,
+		})
 		c.Close()
 		return
 	}
 
 	userID := claims.UserID
 	if userID == uuid.Nil {
-		log.Printf("🔴 [WEBSOCKET] Connection rejected: invalid user ID")
-		c.WriteJSON(fiber.Map{"type": "error", "message": "Invalid user ID"})
+		log.Printf("🔴 [WEBSOCKET] Connection rejected: token valid but user_id is nil/empty")
+		c.WriteJSON(fiber.Map{
+			"type":    "error",
+			"code":    "INVALID_USER",
+			"message": "Invalid user ID in token",
+		})
 		c.Close()
 		return
 	}
+
+	log.Printf("✅ [WEBSOCKET] Token validated for user: %s", userID)
 
 	// Get user's brands for subscription
 	db := database.GetDB()

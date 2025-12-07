@@ -12,9 +12,17 @@ import (
 type NotificationType string
 
 const (
-	NotificationTypeOrder        NotificationType = "order"        // New order, status change
+	// Social Platform Notifications
+	NotificationTypeChatMessage NotificationType = "chat_message" // New message from customer (Messenger/DM)
+	NotificationTypeComment     NotificationType = "comment"      // New comment on post
+
+	// Auto-Order Notifications
+	NotificationTypeAutoOrder NotificationType = "auto_order" // System auto-created an order
+
+	// Business Notifications
+	NotificationTypeOrder        NotificationType = "order"        // Manual order, status change
 	NotificationTypePayment      NotificationType = "payment"      // Payment success, failed, refund
-	NotificationTypeChat         NotificationType = "chat"         // New conversation, needs attention
+	NotificationTypeChat         NotificationType = "chat"         // Escalation, human takeover needed
 	NotificationTypeContent      NotificationType = "content"      // Content plan complete, post published
 	NotificationTypeSystem       NotificationType = "system"       // Account alerts, subscription expiring
 	NotificationTypeMarketing    NotificationType = "marketing"    // Marketing notifications

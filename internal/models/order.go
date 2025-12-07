@@ -37,11 +37,21 @@ const (
 	PaymentMethodPending      PaymentMethod = "pending"       // Not yet selected
 )
 
+// OrderSource represents how the order was created
+type OrderSource string
+
+const (
+	OrderSourceManual   OrderSource = "manual"    // Created manually by shop owner
+	OrderSourceAutoChat OrderSource = "auto_chat" // Auto-created from chat (product code detection)
+	OrderSourceWebsite  OrderSource = "website"   // From website checkout
+	OrderSourceAPI      OrderSource = "api"       // From external API
+)
+
 // Order represents a customer order
 type Order struct {
 	ID             uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	BrandID        uuid.UUID  `gorm:"type:uuid;not null;index" json:"brand_id"`
-	UserID         uuid.UUID  `gorm:"type:uuid;not null;index" json:"user_id"` // Brand owner
+	UserID         uuid.UUID  `gorm:"type:uuid;index" json:"user_id,omitempty"` // Brand owner (optional for auto-orders)
 	ConversationID *uuid.UUID `gorm:"type:uuid;index" json:"conversation_id,omitempty"`
 
 	// Order Number (human readable)
@@ -55,17 +65,19 @@ type Order struct {
 	CustomerEmail      *string `gorm:"type:varchar(255)" json:"customer_email,omitempty"`
 
 	// Order Details
-	Platform      string      `gorm:"type:varchar(30)" json:"platform"` // facebook, tiktok, website
+	Platform      string      `gorm:"type:varchar(30)" json:"platform"`                      // facebook, tiktok, website
+	Source        string      `gorm:"type:varchar(30);default:'manual';index" json:"source"` // manual, auto_chat, website, api
 	Status        OrderStatus `gorm:"type:varchar(30);default:'pending';index" json:"status"`
 	PaymentMethod string      `gorm:"type:varchar(30);default:'pending'" json:"payment_method"`
+	IsAutoOrder   bool        `gorm:"default:false" json:"is_auto_order"` // True if auto-created from chat
 
 	// Pricing
-	Subtotal    float64 `json:"subtotal"`
-	DeliveryFee float64 `json:"delivery_fee"`
-	Discount    float64 `json:"discount"`
-	Tax         float64 `json:"tax"`
-	Total       float64 `json:"total"`
-	Currency    string  `gorm:"type:varchar(10);default:'LAK'" json:"currency"` // LAK, THB, USD
+	SubtotalAmount float64 `json:"subtotal_amount"` // Renamed from Subtotal for clarity
+	DeliveryFee    float64 `json:"delivery_fee"`
+	DiscountAmount float64 `json:"discount_amount"`                                // Renamed from Discount for clarity
+	TaxAmount      float64 `json:"tax_amount"`                                     // Renamed from Tax for clarity
+	TotalAmount    float64 `json:"total_amount"`                                   // Renamed from Total for clarity
+	Currency       string  `gorm:"type:varchar(10);default:'LAK'" json:"currency"` // LAK, THB, USD
 
 	// Payment Information
 	PaymentID        *string    `gorm:"type:varchar(255)" json:"payment_id,omitempty"`
@@ -125,9 +137,9 @@ func (Order) TableName() string {
 
 // OrderItem represents an item in an order
 type OrderItem struct {
-	ID        uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	OrderID   uuid.UUID `gorm:"type:uuid;not null;index" json:"order_id"`
-	ProductID uuid.UUID `gorm:"type:uuid;index" json:"product_id"`
+	ID        uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	OrderID   uuid.UUID  `gorm:"type:uuid;not null;index" json:"order_id"`
+	ProductID *uuid.UUID `gorm:"type:uuid;index" json:"product_id,omitempty"` // Optional - product may be deleted
 
 	// Product snapshot (in case product is deleted/changed later)
 	ProductName  string  `gorm:"type:varchar(255);not null" json:"product_name"`
@@ -173,10 +185,12 @@ func (OrderItem) TableName() string {
 type OrderStatusHistory struct {
 	ID         uuid.UUID   `gorm:"type:uuid;primaryKey" json:"id"`
 	OrderID    uuid.UUID   `gorm:"type:uuid;not null;index" json:"order_id"`
-	FromStatus OrderStatus `gorm:"type:varchar(30)" json:"from_status"`
-	ToStatus   OrderStatus `gorm:"type:varchar(30);not null" json:"to_status"`
-	ChangedBy  *string     `gorm:"type:varchar(100)" json:"changed_by,omitempty"` // user_id, "system", "customer"
-	Notes      *string     `gorm:"type:text" json:"notes,omitempty"`
+	Status     OrderStatus `gorm:"type:varchar(30);not null" json:"status"`       // Current status (for simple history)
+	FromStatus OrderStatus `gorm:"type:varchar(30)" json:"from_status,omitempty"` // Previous status
+	ToStatus   OrderStatus `gorm:"type:varchar(30)" json:"to_status,omitempty"`   // New status (legacy, same as Status)
+	ChangedBy  string      `gorm:"type:varchar(100)" json:"changed_by"`           // user_id, "system", "customer"
+	Note       string      `gorm:"type:text" json:"note,omitempty"`               // Note about the change
+	Notes      *string     `gorm:"type:text" json:"notes,omitempty"`              // Legacy field
 	CreatedAt  time.Time   `json:"created_at"`
 
 	// Relationships
@@ -210,8 +224,8 @@ func (o *Order) CalculateTotal() {
 	for _, item := range o.Items {
 		subtotal += item.TotalPrice
 	}
-	o.Subtotal = subtotal
-	o.Total = o.Subtotal + o.DeliveryFee - o.Discount + o.Tax
+	o.SubtotalAmount = subtotal
+	o.TotalAmount = o.SubtotalAmount + o.DeliveryFee - o.DiscountAmount + o.TaxAmount
 }
 
 // UpdateStatus updates order status and creates history entry
@@ -222,10 +236,11 @@ func (o *Order) UpdateStatus(tx *gorm.DB, newStatus OrderStatus, changedBy strin
 	// Create history entry
 	history := OrderStatusHistory{
 		OrderID:    o.ID,
+		Status:     newStatus,
 		FromStatus: oldStatus,
 		ToStatus:   newStatus,
-		ChangedBy:  &changedBy,
-		Notes:      &notes,
+		ChangedBy:  changedBy,
+		Note:       notes,
 	}
 
 	if err := tx.Create(&history).Error; err != nil {
@@ -253,7 +268,9 @@ type OrderSummary struct {
 	ID           uuid.UUID   `json:"id"`
 	OrderNumber  string      `json:"order_number"`
 	Status       OrderStatus `json:"status"`
-	Total        float64     `json:"total"`
+	Source       string      `json:"source"`
+	IsAutoOrder  bool        `json:"is_auto_order"`
+	TotalAmount  float64     `json:"total_amount"`
 	Currency     string      `json:"currency"`
 	ItemCount    int         `json:"item_count"`
 	CustomerName *string     `json:"customer_name,omitempty"`
@@ -267,7 +284,9 @@ func (o *Order) ToSummary() OrderSummary {
 		ID:           o.ID,
 		OrderNumber:  o.OrderNumber,
 		Status:       o.Status,
-		Total:        o.Total,
+		Source:       o.Source,
+		IsAutoOrder:  o.IsAutoOrder,
+		TotalAmount:  o.TotalAmount,
 		Currency:     o.Currency,
 		ItemCount:    len(o.Items),
 		CustomerName: o.CustomerName,

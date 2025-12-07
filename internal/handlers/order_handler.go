@@ -98,11 +98,12 @@ func (h *OrderHandler) CreateOrder(c *fiber.Ctx) error {
 		CustomerAddress: req.CustomerAddress,
 		CustomerEmail:   req.CustomerEmail,
 		Platform:        req.Platform,
+		Source:          "manual",
 		Status:          models.OrderStatusPending,
 		PaymentMethod:   req.PaymentMethod,
 		DeliveryFee:     req.DeliveryFee,
-		Discount:        req.Discount,
-		Tax:             req.Tax,
+		DiscountAmount:  req.Discount,
+		TaxAmount:       req.Tax,
 		Currency:        req.Currency,
 		Notes:           req.Notes,
 		DeliveryNotes:   req.DeliveryNotes,
@@ -136,7 +137,7 @@ func (h *OrderHandler) CreateOrder(c *fiber.Ctx) error {
 		subtotal += totalPrice
 
 		order.Items = append(order.Items, models.OrderItem{
-			ProductID:   productUUID,
+			ProductID:   &productUUID,
 			ProductName: item.ProductName,
 			Quantity:    quantity,
 			UnitPrice:   item.UnitPrice,
@@ -146,8 +147,8 @@ func (h *OrderHandler) CreateOrder(c *fiber.Ctx) error {
 		})
 	}
 
-	order.Subtotal = subtotal
-	order.Total = subtotal + order.DeliveryFee - order.Discount + order.Tax
+	order.SubtotalAmount = subtotal
+	order.TotalAmount = subtotal + order.DeliveryFee - order.DiscountAmount + order.TaxAmount
 
 	// Save order with items
 	if err := db.Create(&order).Error; err != nil {
@@ -160,9 +161,10 @@ func (h *OrderHandler) CreateOrder(c *fiber.Ctx) error {
 	// Create initial status history
 	history := models.OrderStatusHistory{
 		OrderID:   order.ID,
+		Status:    models.OrderStatusPending,
 		ToStatus:  models.OrderStatusPending,
-		ChangedBy: stringPtr("system"),
-		Notes:     stringPtr("Order created"),
+		ChangedBy: "system",
+		Note:      "Order created",
 	}
 	db.Create(&history)
 
@@ -353,10 +355,10 @@ func (h *OrderHandler) UpdateOrder(c *fiber.Ctx) error {
 		order.DeliveryFee = *req.DeliveryFee
 	}
 	if req.Discount != nil {
-		order.Discount = *req.Discount
+		order.DiscountAmount = *req.Discount
 	}
 	if req.Tax != nil {
-		order.Tax = *req.Tax
+		order.TaxAmount = *req.Tax
 	}
 	if req.Notes != nil {
 		order.Notes = req.Notes

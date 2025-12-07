@@ -22,17 +22,25 @@ func NewProductHandler() *ProductHandler {
 
 // CreateProductRequest represents the request to create a product
 type CreateProductRequest struct {
-	Name        *string   `json:"name"`        // OPTIONAL
-	Description *string   `json:"description"` // OPTIONAL
-	Price       *float64  `json:"price"`       // OPTIONAL
-	Currency    string    `json:"currency"`    // OPTIONAL (default: USD)
-	ImageURL    *string   `json:"image_url"`   // OPTIONAL
-	Images      []string  `json:"images"`      // OPTIONAL - additional images
-	Category    *string   `json:"category"`    // OPTIONAL
-	SKU         *string   `json:"sku"`         // OPTIONAL
-	Status      string    `json:"status"`      // OPTIONAL (default: active)
-	Tags        []string  `json:"tags"`        // OPTIONAL
-	Metadata    fiber.Map `json:"metadata"`    // OPTIONAL
+	Name        *string   `json:"name"`         // OPTIONAL
+	Description *string   `json:"description"`  // OPTIONAL
+	Price       *float64  `json:"price"`        // OPTIONAL
+	Currency    string    `json:"currency"`     // OPTIONAL (default: LAK)
+	ImageURL    *string   `json:"image_url"`    // OPTIONAL
+	Images      []string  `json:"images"`       // OPTIONAL - additional images
+	Category    *string   `json:"category"`     // OPTIONAL
+	SKU         *string   `json:"sku"`          // OPTIONAL - product code like "AA01"
+	ProductCode *string   `json:"product_code"` // OPTIONAL - alias for SKU
+	Barcode     *string   `json:"barcode"`      // OPTIONAL - EAN/UPC barcode
+	Status      string    `json:"status"`       // OPTIONAL (default: active)
+	Tags        []string  `json:"tags"`         // OPTIONAL
+	Metadata    fiber.Map `json:"metadata"`     // OPTIONAL
+
+	// Inventory management
+	StockQuantity  *int  `json:"stock_quantity"`  // OPTIONAL - current stock (0 = unlimited)
+	TrackInventory *bool `json:"track_inventory"` // OPTIONAL - whether to track stock
+	LowStockAlert  *int  `json:"low_stock_alert"` // OPTIONAL - alert threshold
+	AllowBackorder *bool `json:"allow_backorder"` // OPTIONAL - allow orders when out of stock
 }
 
 // CreateProduct creates a new product for a brand
@@ -100,10 +108,12 @@ func (h *ProductHandler) CreateProduct(c *fiber.Ctx) error {
 		Name:        req.Name,
 		Description: req.Description,
 		Price:       req.Price,
-		Currency:    "USD", // Default
+		Currency:    "LAK", // Default for Laos
 		ImageURL:    req.ImageURL,
 		Category:    req.Category,
 		SKU:         req.SKU,
+		ProductCode: req.ProductCode,
+		Barcode:     req.Barcode,
 		Status:      "active", // Default
 	}
 
@@ -115,6 +125,20 @@ func (h *ProductHandler) CreateProduct(c *fiber.Ctx) error {
 	// Set status if provided
 	if req.Status != "" {
 		product.Status = req.Status
+	}
+
+	// Inventory settings
+	if req.StockQuantity != nil {
+		product.StockQuantity = *req.StockQuantity
+	}
+	if req.TrackInventory != nil {
+		product.TrackInventory = *req.TrackInventory
+	}
+	if req.LowStockAlert != nil {
+		product.LowStockAlert = *req.LowStockAlert
+	}
+	if req.AllowBackorder != nil {
+		product.AllowBackorder = *req.AllowBackorder
 	}
 
 	// Convert images array to JSON
@@ -410,4 +434,246 @@ func (h *ProductHandler) DeleteProduct(c *fiber.Ctx) error {
 
 	log.Printf("✅ [PRODUCT] DeleteProduct - Product %s deleted", productUUID)
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+// GetProductByCode finds a product by its SKU or product_code
+// GET /brands/:id/products/by-code/:code
+func (h *ProductHandler) GetProductByCode(c *fiber.Ctx) error {
+	log.Printf("🔵 [PRODUCT] GetProductByCode - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] GetProductByCode - Failed to get user ID: %v", err)
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	code := c.Params("code")
+
+	if code == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Product code is required",
+		})
+	}
+
+	var brandUUID uuid.UUID
+
+	// Handle "current" keyword
+	if brandIDParam == "current" {
+		db := database.GetDB()
+		var user models.User
+		if err := db.First(&user, userID).Error; err != nil {
+			log.Printf("🔴 [PRODUCT] GetProductByCode - User not found: %v", err)
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "User not found",
+			})
+		}
+		if user.CurrentBrandID == nil {
+			log.Printf("🔴 [PRODUCT] GetProductByCode - No current brand selected")
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "No current brand selected",
+			})
+		}
+		brandUUID = *user.CurrentBrandID
+	} else {
+		brandUUID, err = uuid.Parse(brandIDParam)
+		if err != nil {
+			log.Printf("🔴 [PRODUCT] GetProductByCode - Invalid brand ID: %v", err)
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Invalid brand ID format",
+			})
+		}
+	}
+
+	db := database.GetDB()
+
+	// Verify brand ownership
+	var brand models.BrandProfile
+	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
+		log.Printf("🔴 [PRODUCT] GetProductByCode - Brand not found or access denied: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found or access denied",
+		})
+	}
+
+	// Find product by code (case insensitive)
+	product, err := models.FindProductByCode(db, brandUUID, code)
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] GetProductByCode - Product not found: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Product not found with code: " + code,
+		})
+	}
+
+	log.Printf("✅ [PRODUCT] GetProductByCode - Found product %s for code %s", product.ID, code)
+	return c.JSON(product)
+}
+
+// SearchProducts searches products by name, SKU, or product_code
+// GET /brands/:id/products/search?q=search_term
+func (h *ProductHandler) SearchProducts(c *fiber.Ctx) error {
+	log.Printf("🔵 [PRODUCT] SearchProducts - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	searchQuery := c.Query("q")
+
+	if searchQuery == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Search query 'q' is required",
+		})
+	}
+
+	var brandUUID uuid.UUID
+
+	// Handle "current" keyword
+	if brandIDParam == "current" {
+		db := database.GetDB()
+		var user models.User
+		if err := db.First(&user, userID).Error; err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "User not found",
+			})
+		}
+		if user.CurrentBrandID == nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "No current brand selected",
+			})
+		}
+		brandUUID = *user.CurrentBrandID
+	} else {
+		brandUUID, err = uuid.Parse(brandIDParam)
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Invalid brand ID format",
+			})
+		}
+	}
+
+	db := database.GetDB()
+
+	// Verify brand ownership
+	var brand models.BrandProfile
+	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found or access denied",
+		})
+	}
+
+	// Search products by name, SKU, or product_code
+	var products []models.Product
+	searchPattern := "%" + searchQuery + "%"
+
+	err = db.Where("brand_id = ? AND status = ?", brandUUID, models.ProductStatusActive).
+		Where("UPPER(name) LIKE UPPER(?) OR UPPER(sku) LIKE UPPER(?) OR UPPER(product_code) LIKE UPPER(?)",
+			searchPattern, searchPattern, searchPattern).
+		Order("sort_order ASC, created_at DESC").
+		Limit(20).
+		Find(&products).Error
+
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] SearchProducts - Failed to search: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to search products",
+		})
+	}
+
+	log.Printf("✅ [PRODUCT] SearchProducts - Found %d products for query '%s'", len(products), searchQuery)
+	return c.JSON(fiber.Map{
+		"data":  products,
+		"count": len(products),
+		"query": searchQuery,
+	})
+}
+
+// UpdateStock updates the stock quantity of a product
+// PATCH /products/:product_id/stock
+func (h *ProductHandler) UpdateStock(c *fiber.Ctx) error {
+	log.Printf("🔵 [PRODUCT] UpdateStock - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	productIDParam := c.Params("product_id")
+	productUUID, err := uuid.Parse(productIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid product ID format",
+		})
+	}
+
+	type UpdateStockRequest struct {
+		Quantity  int    `json:"quantity"`  // Absolute quantity or delta
+		Operation string `json:"operation"` // "set", "add", "subtract"
+	}
+
+	var req UpdateStockRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	db := database.GetDB()
+	var product models.Product
+
+	// Get product and verify ownership
+	if err := db.First(&product, productUUID).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Product not found",
+		})
+	}
+
+	// Verify brand ownership
+	var brand models.BrandProfile
+	if err := db.Where("id = ? AND user_id = ?", product.BrandID, userID).First(&brand).Error; err != nil {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "Access denied",
+		})
+	}
+
+	// Update stock based on operation
+	switch req.Operation {
+	case "set":
+		product.StockQuantity = req.Quantity
+	case "add":
+		product.StockQuantity += req.Quantity
+	case "subtract":
+		if product.StockQuantity < req.Quantity {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Insufficient stock",
+			})
+		}
+		product.StockQuantity -= req.Quantity
+	default:
+		// Default to "set"
+		product.StockQuantity = req.Quantity
+	}
+
+	// Ensure non-negative
+	if product.StockQuantity < 0 {
+		product.StockQuantity = 0
+	}
+
+	// Update status based on stock
+	if product.StockQuantity == 0 && product.TrackInventory && !product.AllowBackorder {
+		product.Status = models.ProductStatusOutOfStock
+	} else if product.Status == models.ProductStatusOutOfStock && product.StockQuantity > 0 {
+		product.Status = models.ProductStatusActive
+	}
+
+	if err := db.Save(&product).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to update stock",
+		})
+	}
+
+	log.Printf("✅ [PRODUCT] UpdateStock - Product %s stock updated to %d", product.ID, product.StockQuantity)
+	return c.JSON(product)
 }

@@ -176,7 +176,7 @@ func (h *PaymentHandler) CreateOrderPayment(c *fiber.Ctx) error {
 	// Call Phapay API
 	phapayResp, err := h.phapayService.CreatePayment(
 		order.ID.String(),
-		order.Total,
+		order.TotalAmount,
 		order.Currency,
 		description,
 		customerName,
@@ -211,7 +211,7 @@ func (h *PaymentHandler) CreateOrderPayment(c *fiber.Ctx) error {
 		PaymentURL:      phapayResp.Data.PaymentURL,
 		QRCodeURL:       phapayResp.Data.QRCodeURL,
 		QRCodeData:      phapayResp.Data.QRCodeData,
-		Amount:          order.Total,
+		Amount:          order.TotalAmount,
 		Currency:        order.Currency,
 		Status:          models.PaymentStatusPending,
 		Description:     description,
@@ -283,7 +283,7 @@ func (h *PaymentHandler) createMockPayment(c *fiber.Ctx, order *models.Order, us
 		InvoiceID:     invoiceID,
 		PaymentURL:    paymentURL,
 		QRCodeURL:     qrCodeURL,
-		Amount:        order.Total,
+		Amount:        order.TotalAmount,
 		Currency:      order.Currency,
 		Status:        models.PaymentStatusPending,
 		Description:   fmt.Sprintf("Order %s - %d items", order.OrderNumber, len(order.Items)),
@@ -732,10 +732,11 @@ func (h *PaymentHandler) updateOrderOnPaymentSuccess(db *gorm.DB, payment *model
 	// Create status history
 	history := models.OrderStatusHistory{
 		OrderID:    order.ID,
+		Status:     models.OrderStatusPaid,
 		FromStatus: models.OrderStatusPaymentPending,
 		ToStatus:   models.OrderStatusPaid,
-		ChangedBy:  strPtr("system"),
-		Notes:      strPtr(fmt.Sprintf("Payment received via %s (Ref: %s)", payment.Provider, payment.TransactionRef)),
+		ChangedBy:  "system",
+		Note:       fmt.Sprintf("Payment received via %s (Ref: %s)", payment.Provider, payment.TransactionRef),
 	}
 	db.Create(&history)
 

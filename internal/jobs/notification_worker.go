@@ -232,7 +232,7 @@ func NotifyOrderCreated(notificationService *services.NotificationService, order
 
 	go func() {
 		ctx := context.Background()
-		err := notificationService.NotifyNewOrder(ctx, order.BrandID, order.ID, order.OrderNumber, order.Total, order.Currency)
+		err := notificationService.NotifyNewOrder(ctx, order.BrandID, order.ID, order.OrderNumber, order.TotalAmount, order.Currency)
 		if err != nil {
 			log.Printf("⚠️ [NOTIFICATION] Failed to notify new order: %v", err)
 		}

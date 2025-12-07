@@ -1,12 +1,12 @@
 # Digital Artisan API Documentation
 
-**Version:** 2.14.0  
+**Version:** 2.15.0  
 **Base URL:** `http://localhost:8080/api/v1` (Development)  
 **Production URL:** `https://your-domain.com/api/v1`
 
 **🎯 REST API Standard:** This API follows industry-standard REST patterns used by Stripe, GitHub, and Shopify.
 
-> 📱 **v2.14.0 Highlights:** Multi-Page Social Connection! Connect multiple Facebook Pages + linked Instagram accounts with per-page AI Chatbot and Auto Posting settings.
+> 🤖 **v2.15.0 Highlights:** Real-time Chat + Auto-Order System! WebSocket for real-time updates, automatic order creation from product codes (AA01, B02), stock management, and granular notification preferences.
 
 ---
 
@@ -16,18 +16,19 @@
 2. [User](#user)
 3. [Brands](#brands)
 4. [Brand Logo](#brand-logo)
-5. [Products](#products)
+5. [Products](#products) ⭐ **Auto-Order Support**
 6. [Posts](#posts)
 7. [Content Plans (AI Marketing Consultant)](#content-plans)
 8. [Social Connections](#social-connections) ⭐ **MULTI-PAGE SUPPORT**
 9. [AI Chatbot & Webhooks](#ai-chatbot--webhooks)
 10. [Conversations](#conversations)
-11. [Orders (E-Commerce)](#orders-e-commerce)
+11. [Orders (E-Commerce)](#orders-e-commerce) ⭐ **Auto-Order from Chat**
 12. [Payments](#payments)
 13. [Analytics Dashboard](#analytics-dashboard)
-14. [Notifications (Push)](#notifications-push)
-15. [Error Codes](#error-codes)
-16. [Rate Limiting](#rate-limiting)
+14. [Notifications (Push)](#notifications-push) ⭐ **Granular Settings**
+15. [WebSocket (Real-time)](#websocket-real-time) 🆕
+16. [Error Codes](#error-codes)
+17. [Rate Limiting](#rate-limiting)
 
 ---
 
@@ -822,6 +823,7 @@ Manage your brand's product catalog. All fields are **OPTIONAL** - add as much o
 - Quickly add products with just images
 - Create detailed product listings with prices
 - Let AI generate product-specific content
+- **🆕 Enable auto-order from chat using product codes**
 
 **Key Features:**
 - ✅ All fields optional (name, price, description, images)
@@ -829,6 +831,9 @@ Manage your brand's product catalog. All fields are **OPTIONAL** - add as much o
 - ✅ AI automatically uses products in content generation
 - ✅ Support for multiple currencies
 - ✅ Product categories and tags
+- ✅ **🆕 Product codes (SKU) for auto-order system**
+- ✅ **🆕 Stock/inventory management**
+- ✅ **🆕 Low stock alerts**
 
 ---
 
@@ -874,14 +879,22 @@ Content-Type: application/json
 - `name` (string) - Product name (OPTIONAL)
 - `description` (string) - Product details (OPTIONAL)
 - `price` (number) - Product price (OPTIONAL)
-- `currency` (string) - Currency code: USD, LAK, THB, etc. (default: USD)
+- `currency` (string) - Currency code: USD, LAK, THB, etc. (default: LAK)
 - `image_url` (string) - Main product image URL (OPTIONAL)
 - `images` (array) - Additional product images (OPTIONAL)
 - `category` (string) - Product category (OPTIONAL)
-- `sku` (string) - Stock keeping unit (OPTIONAL)
-- `status` (string) - "active", "inactive", "draft" (default: active)
+- `sku` (string) - 🆕 **Product code for auto-order** (e.g., "AA01", "SKU-123")
+- `product_code` (string) - 🆕 Alias for SKU
+- `barcode` (string) - EAN/UPC barcode (OPTIONAL)
+- `status` (string) - "active", "inactive", "draft", "out_of_stock" (default: active)
 - `tags` (array) - Tags for filtering (OPTIONAL)
 - `metadata` (object) - Custom data (OPTIONAL)
+
+**🆕 Inventory Fields:**
+- `stock_quantity` (int) - Current stock quantity (default: 0 = unlimited)
+- `track_inventory` (bool) - Enable stock tracking (default: false)
+- `low_stock_alert` (int) - Alert when stock below this (default: 5)
+- `allow_backorder` (bool) - Allow orders when out of stock (default: false)
 
 **Minimal Example (just an image):**
 ```json
@@ -1168,6 +1181,126 @@ if (response.status === 204) {
 - Product is permanently deleted
 - AI will no longer reference this product in content generation
 - Does not affect existing posts that mention the product
+
+---
+
+### Get Product by Code 🆕
+
+Find a product by its SKU or product_code. **Used by the auto-order system.**
+
+**Endpoint:** `GET /brands/:id/products/by-code/:code`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+- `:code` - Product SKU or product_code (case insensitive)
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "id": "product-uuid",
+  "brand_id": "brand-uuid",
+  "name": "Caramel Latte",
+  "sku": "AA01",
+  "product_code": "AA01",
+  "price": 15000,
+  "currency": "LAK",
+  "stock_quantity": 50,
+  "track_inventory": true,
+  "...": "other fields"
+}
+```
+
+**Error:** `404 Not Found`
+```json
+{
+  "error": "Product not found with code: XYZ99"
+}
+```
+
+---
+
+### Search Products 🆕
+
+Search products by name, SKU, or product_code.
+
+**Endpoint:** `GET /brands/:id/products/search?q=search_term`
+
+**Parameters:**
+- `:id` - Brand UUID or "current"
+- `q` (required) - Search query
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+**Response:** `200 OK`
+```json
+{
+  "data": [
+    {
+      "id": "product-uuid",
+      "name": "Caramel Latte",
+      "sku": "AA01",
+      "price": 15000,
+      "...": "other fields"
+    }
+  ],
+  "count": 1,
+  "query": "AA01"
+}
+```
+
+---
+
+### Update Stock 🆕
+
+Update product stock quantity.
+
+**Endpoint:** `PATCH /products/:product_id/stock`
+
+**Parameters:**
+- `:product_id` - Product UUID
+
+**Headers:**
+```
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+```
+
+**Request:**
+```json
+{
+  "quantity": 10,
+  "operation": "add"
+}
+```
+
+**Operations:**
+- `"set"` - Set stock to exact quantity
+- `"add"` - Add to current stock
+- `"subtract"` - Subtract from current stock
+
+**Response:** `200 OK`
+```json
+{
+  "id": "product-uuid",
+  "name": "Caramel Latte",
+  "stock_quantity": 60,
+  "status": "active",
+  "...": "other fields"
+}
+```
+
+**Notes:**
+- Stock cannot go below 0 (will be set to 0)
+- If stock reaches 0 and `track_inventory=true` and `allow_backorder=false`, status changes to `"out_of_stock"`
+- If stock is restored, status changes back to `"active"`
 
 **Errors:**
 - `400` - Invalid product ID
@@ -6520,6 +6653,181 @@ The system automatically sends notifications for these events:
 | Content plan complete | `content` | User who created |
 | New conversation | `chat` | Brand owner |
 | Customer message | `chat` | Brand owner |
+| **New: Chat Message** 🆕 | `chat_message` | Brand owner (social platforms) |
+| **New: Comment** 🆕 | `comment` | Brand owner (post comments) |
+| **New: Auto-Order Created** 🆕 | `auto_order` | Brand owner |
+
+---
+
+## WebSocket (Real-time)
+
+Connect to receive real-time updates for your brands: new messages, comments, and orders.
+
+### Connection
+
+**Endpoint:** `ws://localhost:8080/ws?token=YOUR_JWT_TOKEN`
+
+**Authentication:** Pass JWT token as query parameter.
+
+```javascript
+// JavaScript Example
+const ws = new WebSocket('ws://localhost:8080/ws?token=' + accessToken);
+
+ws.onopen = () => {
+  console.log('Connected to real-time updates');
+};
+
+ws.onmessage = (event) => {
+  const message = JSON.parse(event.data);
+  console.log('Received:', message);
+};
+
+ws.onerror = (error) => {
+  console.error('WebSocket error:', error);
+};
+
+ws.onclose = () => {
+  console.log('Disconnected');
+};
+```
+
+### Message Types
+
+#### New Message (`new_message`)
+
+Received when a customer sends a message via Messenger/DM.
+
+```json
+{
+  "type": "new_message",
+  "timestamp": "2025-12-06T10:30:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "conversation_id": "uuid",
+    "customer_name": "John Doe",
+    "message": "AA01 2ອັນ",
+    "platform": "messenger"
+  }
+}
+```
+
+#### New Comment (`new_comment`)
+
+Received when a customer comments on a post.
+
+```json
+{
+  "type": "new_comment",
+  "timestamp": "2025-12-06T10:30:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "post_id": "uuid",
+    "customer_name": "Jane Doe",
+    "comment": "ราคาเท่าไหร่",
+    "platform": "facebook"
+  }
+}
+```
+
+#### New Order (`new_order`)
+
+Received when a new order is created (manual or auto).
+
+```json
+{
+  "type": "new_order",
+  "timestamp": "2025-12-06T10:30:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "order_id": "uuid",
+    "order_number": "ORD-20251206-a1b2c",
+    "total_amount": 150000,
+    "is_auto_order": true,
+    "customer_name": "John Doe"
+  }
+}
+```
+
+#### Order Update (`order_update`)
+
+Received when an order status changes.
+
+```json
+{
+  "type": "order_update",
+  "timestamp": "2025-12-06T10:35:00Z",
+  "brand_id": "uuid",
+  "data": {
+    "order_id": "uuid",
+    "order_number": "ORD-20251206-a1b2c",
+    "status": "paid"
+  }
+}
+```
+
+### WebSocket Stats (Admin)
+
+**Endpoint:** `GET /admin/websocket/stats`  
+**Auth:** Required
+
+**Response:**
+```json
+{
+  "total_clients": 5,
+  "total_users": 3,
+  "total_brand_subs": 4,
+  "broadcast_queue": 0
+}
+```
+
+---
+
+## Auto-Order System 🆕
+
+The auto-order system automatically detects product codes in customer messages and creates orders.
+
+### How It Works
+
+1. **Customer types:** `AA01 2ອັນ` (Product code AA01, 2 pieces)
+2. **System detects:** Product code "AA01", quantity 2
+3. **System looks up:** Product with SKU/ProductCode "AA01"
+4. **System asks:** "ກະລຸນາຢືນຢັນອໍເດີ: AA01 x2 = ₭30,000. ພິມ 'ຖືກ' ເພື່ອຢືນຢັນ"
+5. **Customer confirms:** "ຖືກ"
+6. **System asks:** Address, then phone, then payment method
+7. **Order created:** Automatically with stock reduced
+
+### Supported Product Code Formats
+
+| Format | Example | Notes |
+|--------|---------|-------|
+| Letters + Numbers | `AA01`, `B02`, `SKU123` | Most common |
+| Numbers + Letters | `123ABC`, `001A` | Also supported |
+| With separator | `SKU-001`, `PROD_123` | Dashes and underscores |
+
+### Supported Quantity Formats
+
+| Language | Example | Parsed As |
+|----------|---------|-----------|
+| Lao | `AA01 2ອັນ`, `AA01 3 ອັນ` | Quantity: 2, 3 |
+| Thai | `AA01 2ชิ้น`, `AA01 3 อัน` | Quantity: 2, 3 |
+| English | `AA01 x2`, `AA01 *3`, `AA01 2pcs` | Quantity: 2, 3, 2 |
+| Number after code | `AA01 2` | Quantity: 2 |
+
+### Confirmation Words
+
+| Language | Words |
+|----------|-------|
+| Lao | ຖືກ, ແມ່ນ, ເອົາ, ສັ່ງ, ຕົກລົງ, ໂອເຄ |
+| Thai | ใช่, ถูก, เอา, สั่ง, ตกลง, โอเค |
+| English | yes, ok, confirm, correct, sure |
+
+### Cancellation Words
+
+| Language | Words |
+|----------|-------|
+| Lao | ບໍ່, ຍົກເລີກ, ເຊົາ |
+| Thai | ไม่, ยกเลิก, ไม่เอา |
+| English | no, cancel, stop |
 
 ---
 
@@ -7248,6 +7556,46 @@ GET /content-plans/:id → 200 OK
 
 ---
 
+### ✨ Version 2.15.0 - Real-time Chat + Auto-Order System 🆕
+
+**NEW FEATURES:**
+
+🤖 **Auto-Order System:**
+- Automatic product code detection (AA01, B02, SKU-001)
+- Multi-language support (Lao, Thai, English)
+- Quantity parsing (2ອັນ, 3ชิ้น, x5)
+- Automatic order creation from chat
+- Stock management with auto-reduction
+
+📡 **WebSocket Real-time Updates:**
+- `ws://host/ws?token=JWT` connection
+- Real-time new message notifications
+- Real-time new comment notifications
+- Real-time order notifications
+- Brand-scoped subscriptions
+
+🔔 **Granular Notification Preferences:**
+- `chat_message_notifications` - Messenger/DM messages (default: OFF)
+- `comment_notifications` - Post comments (default: OFF)
+- `auto_order_notifications` - Auto-orders (default: ON)
+- Separate from social platform notifications
+
+📦 **Product Enhancements:**
+- `sku` - Product code for auto-order
+- `product_code` - Alias for SKU
+- `stock_quantity` - Inventory tracking
+- `track_inventory` - Enable/disable stock tracking
+- `allow_backorder` - Allow orders when out of stock
+- `GET /brands/:id/products/by-code/:code` - Lookup by code
+- `GET /brands/:id/products/search?q=term` - Search products
+- `PATCH /products/:id/stock` - Update stock
+
+📋 **Order Model Updates:**
+- `source` - manual, auto_chat, website, api
+- `is_auto_order` - Boolean flag for auto-orders
+
+---
+
 ### ✨ Version 2.1.0 - AI Marketing Consultant
 
 **NEW FEATURE: Content Plans**
@@ -7308,6 +7656,6 @@ GET /content-plans/:id → 200 OK
 ---
 
 **Last Updated:** 2025-12-06  
-**Version:** 2.14.0 - Multi-Page Social Connection  
+**Version:** 2.15.0 - Real-time Chat + Auto-Order  
 **Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** Multi-page social connection! 📱 Connect multiple Facebook Pages + linked Instagram accounts with per-page AI & auto-post settings.
+**NEW:** 🤖 Auto-order from product codes, WebSocket real-time updates, granular notification preferences!

@@ -316,6 +316,53 @@ func Migrate() error {
 		log.Printf("⚠️ Warning: Could not create device tokens user index: %v", err)
 	}
 
+	// Indexes for Products (auto-order system)
+	log.Println("🔄 Creating indexes for products (auto-order)...")
+
+	// Index for product SKU/code lookup (critical for auto-order)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_products_sku 
+		ON products(brand_id, UPPER(sku))
+		WHERE sku IS NOT NULL AND sku != ''
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create products sku index: %v", err)
+	}
+
+	// Index for product_code lookup
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_products_code 
+		ON products(brand_id, UPPER(product_code))
+		WHERE product_code IS NOT NULL AND product_code != ''
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create products code index: %v", err)
+	}
+
+	// Index for active products by brand
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_products_active 
+		ON products(brand_id, status, sort_order)
+		WHERE status = 'active'
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create products active index: %v", err)
+	}
+
+	// Index for low stock products
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_products_low_stock 
+		ON products(brand_id, stock_quantity)
+		WHERE track_inventory = true
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create products low stock index: %v", err)
+	}
+
+	// Index for orders by source (auto-order tracking)
+	if err := DB.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_orders_source 
+		ON orders(brand_id, source, created_at DESC)
+	`).Error; err != nil {
+		log.Printf("⚠️ Warning: Could not create orders source index: %v", err)
+	}
+
 	log.Println("✅ Database migrations and indexes completed")
 
 	return nil

@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -17,19 +18,24 @@ import (
 // WebhookWorker processes webhook events from the Redis queue
 // Designed to handle millions of messages with multiple worker instances
 type WebhookWorker struct {
-	queueService    *services.WebhookQueueService
-	facebookService *services.FacebookService
-	conversationAI  *services.ConversationAIService
-	encryptionKey   string
-	numWorkers      int
-	stopChan        chan struct{}
-	wg              sync.WaitGroup
-	running         bool
-	mu              sync.Mutex
+	queueService        *services.WebhookQueueService
+	facebookService     *services.FacebookService
+	conversationAI      *services.ConversationAIService
+	autoOrderService    *services.AutoOrderService
+	notificationService *services.NotificationService
+	notificationQueue   *services.NotificationQueueService
+	wsHub               *services.WebSocketHub
+	encryptionKey       string
+	numWorkers          int
+	stopChan            chan struct{}
+	wg                  sync.WaitGroup
+	running             bool
+	mu                  sync.Mutex
 
 	// Metrics
 	processedCount   int64
 	errorCount       int64
+	autoOrderCount   int64 // Track auto-orders created
 	metricsStartTime time.Time
 }
 
@@ -38,6 +44,9 @@ func NewWebhookWorker(
 	queueService *services.WebhookQueueService,
 	facebookService *services.FacebookService,
 	conversationAI *services.ConversationAIService,
+	autoOrderService *services.AutoOrderService,
+	notificationService *services.NotificationService,
+	notificationQueue *services.NotificationQueueService,
 	encryptionKey string,
 	numWorkers int,
 ) *WebhookWorker {
@@ -46,12 +55,16 @@ func NewWebhookWorker(
 	}
 
 	return &WebhookWorker{
-		queueService:    queueService,
-		facebookService: facebookService,
-		conversationAI:  conversationAI,
-		encryptionKey:   encryptionKey,
-		numWorkers:      numWorkers,
-		stopChan:        make(chan struct{}),
+		queueService:        queueService,
+		facebookService:     facebookService,
+		conversationAI:      conversationAI,
+		autoOrderService:    autoOrderService,
+		notificationService: notificationService,
+		notificationQueue:   notificationQueue,
+		wsHub:               services.GetWebSocketHub(),
+		encryptionKey:       encryptionKey,
+		numWorkers:          numWorkers,
+		stopChan:            make(chan struct{}),
 	}
 }
 
@@ -285,13 +298,30 @@ func (w *WebhookWorker) handleIncomingMessage(
 
 	// Get brand's products for context
 	var products []models.Product
-	db.Where("brand_id = ? AND status = ?", brand.ID, "active").Limit(20).Find(&products)
+	db.Where("brand_id = ? AND status = ?", brand.ID, models.ProductStatusActive).Limit(50).Find(&products)
 
 	// Find or create conversation
 	conv, err := w.findOrCreateConversation(ctx, &brand, senderID, platform, postID)
 	if err != nil {
 		return err
 	}
+
+	// ========== BROADCAST TO WEBSOCKET (Real-time update) ==========
+	customerName := "Customer"
+	if conv.CustomerName != nil {
+		customerName = *conv.CustomerName
+	}
+
+	if postID != nil {
+		// This is a comment
+		w.wsHub.SendNewComment(brand.ID, *postID, customerName, message, platform)
+	} else {
+		// This is a chat message
+		w.wsHub.SendNewMessage(brand.ID, conv.ID.String(), customerName, message, platform)
+	}
+
+	// ========== SEND PUSH NOTIFICATION (if enabled) ==========
+	w.sendMessageNotification(ctx, &brand, conv, message, postID != nil)
 
 	// Save incoming message
 	customerMsg := models.ConversationMessage{
@@ -302,7 +332,55 @@ func (w *WebhookWorker) handleIncomingMessage(
 		PlatformMessageID: &messageID,
 	}
 
-	// Analyze the message with AI
+	// ========== TRY AUTO-ORDER FIRST (Product code detection) ==========
+	// This is the key feature for Laos/Thailand customers who type product codes
+	var autoOrderResult *services.AutoOrderResult
+	var autoOrderResponse string
+
+	if w.autoOrderService != nil {
+		// Detect language
+		language := "lo" // Default to Lao
+		if conv.DetectedLanguage != nil {
+			language = *conv.DetectedLanguage
+		}
+
+		autoOrderResult, err = w.autoOrderService.ProcessMessage(ctx, conv, message, language)
+		if err != nil {
+			log.Printf("⚠️ [WORKER] Auto-order processing failed: %v", err)
+		} else if autoOrderResult != nil && autoOrderResult.ResponseMessage != "" {
+			// Auto-order detected something!
+			autoOrderResponse = autoOrderResult.ResponseMessage
+
+			// If an order was created, send notification and broadcast
+			if autoOrderResult.OrderCreated && autoOrderResult.Order != nil {
+				w.mu.Lock()
+				w.autoOrderCount++
+				w.mu.Unlock()
+
+				log.Printf("✅ [WORKER] Auto-order created: %s", autoOrderResult.Order.OrderNumber)
+
+				// Send WebSocket broadcast for new order
+				w.wsHub.SendNewOrder(
+					brand.ID,
+					autoOrderResult.Order.ID.String(),
+					autoOrderResult.Order.OrderNumber,
+					autoOrderResult.Order.TotalAmount,
+					true, // isAutoOrder
+					customerName,
+				)
+
+				// Send push notification for auto-order
+				w.sendAutoOrderNotification(ctx, &brand, autoOrderResult.Order)
+			}
+
+			// Update detected language
+			if autoOrderResult.Language != "" {
+				conv.DetectedLanguage = &autoOrderResult.Language
+			}
+		}
+	}
+
+	// Analyze the message with AI (for intent detection and general responses)
 	if w.conversationAI != nil {
 		analysisResult, err := w.conversationAI.AnalyzeMessage(ctx, &services.MessageAnalysisRequest{
 			Message:        message,
@@ -347,8 +425,10 @@ func (w *WebhookWorker) handleIncomingMessage(
 				conv.CustomerAddress = analysisResult.ExtractedAddress
 			}
 
-			// Handle order-related intents
-			w.handleOrderIntent(ctx, conv, analysisResult, &brand, products)
+			// Handle order-related intents (only if auto-order didn't handle it)
+			if autoOrderResponse == "" {
+				w.handleOrderIntent(ctx, conv, analysisResult, &brand, products)
+			}
 		}
 	}
 
@@ -390,23 +470,41 @@ func (w *WebhookWorker) handleIncomingMessage(
 		return nil
 	}
 
-	responseResult, err := w.conversationAI.GenerateResponse(ctx, &services.ResponseGenerationRequest{
-		ConversationID:      conv.ID,
-		CustomerMessage:     message,
-		Intent:              intent,
-		ConversationState:   conv.State,
-		PreferredLanguage:   preferredLang,
-		BrandName:           brand.Name,
-		BrandIndustry:       brand.Industry,
-		BrandTone:           brand.Tone,
-		CurrentProduct:      currentProduct,
-		Products:            products,
-		ConversationHistory: w.getRecentMessages(conv),
-	})
+	var responseResult *services.GeneratedResponse
 
-	if err != nil {
-		log.Printf("🔴 [WORKER] Failed to generate response: %v", err)
-		return err
+	// Use auto-order response if available, otherwise generate AI response
+	if autoOrderResponse != "" {
+		// Auto-order service already generated a response
+		responseResult = &services.GeneratedResponse{
+			Message:  autoOrderResponse,
+			Language: preferredLang,
+		}
+	} else if w.conversationAI != nil {
+		// Generate AI response
+		var err error
+		responseResult, err = w.conversationAI.GenerateResponse(ctx, &services.ResponseGenerationRequest{
+			ConversationID:      conv.ID,
+			CustomerMessage:     message,
+			Intent:              intent,
+			ConversationState:   conv.State,
+			PreferredLanguage:   preferredLang,
+			BrandName:           brand.Name,
+			BrandIndustry:       brand.Industry,
+			BrandTone:           brand.Tone,
+			CurrentProduct:      currentProduct,
+			Products:            products,
+			ConversationHistory: w.getRecentMessages(conv),
+		})
+
+		if err != nil {
+			log.Printf("🔴 [WORKER] Failed to generate response: %v", err)
+			return err
+		}
+	}
+
+	if responseResult == nil {
+		log.Printf("⚠️ [WORKER] No response generated")
+		return nil
 	}
 
 	// Save AI response message
@@ -539,26 +637,25 @@ func (w *WebhookWorker) createOrderFromConversation(
 	if len(convContext.OrderItems) > 0 {
 		var subtotal float64
 		for _, item := range convContext.OrderItems {
+			productID := item.ProductID
 			order.Items = append(order.Items, models.OrderItem{
-				ProductID:   item.ProductID,
+				ProductID:   &productID,
 				ProductName: item.ProductName,
 				Quantity:    item.Quantity,
-				UnitPrice:   item.Price,
-				TotalPrice:  item.Price * float64(item.Quantity),
+				UnitPrice:   item.UnitPrice,
+				TotalPrice:  item.TotalPrice,
 				Variant:     item.Variant,
 			})
-			subtotal += item.Price * float64(item.Quantity)
+			subtotal += item.TotalPrice
 		}
-		order.Subtotal = subtotal
-		order.Total = subtotal // Add delivery fee later
+		order.SubtotalAmount = subtotal
+		order.TotalAmount = subtotal // Add delivery fee later
 	} else if conv.CurrentProduct != nil {
 		// Use current product if no specific items
 		for _, p := range products {
 			if p.ID == *conv.CurrentProduct {
 				quantity := 1
-				if convContext.Quantity != nil {
-					quantity = *convContext.Quantity
-				}
+				// Default to quantity 1
 				price := 0.0
 				if p.Price != nil {
 					price = *p.Price
@@ -568,15 +665,16 @@ func (w *WebhookWorker) createOrderFromConversation(
 					name = *p.Name
 				}
 
+				productID := p.ID
 				order.Items = append(order.Items, models.OrderItem{
-					ProductID:   p.ID,
+					ProductID:   &productID,
 					ProductName: name,
 					Quantity:    quantity,
 					UnitPrice:   price,
 					TotalPrice:  price * float64(quantity),
 				})
-				order.Subtotal = price * float64(quantity)
-				order.Total = order.Subtotal
+				order.SubtotalAmount = price * float64(quantity)
+				order.TotalAmount = order.SubtotalAmount
 				break
 			}
 		}
@@ -774,6 +872,7 @@ func (w *WebhookWorker) metricsLogger() {
 			w.mu.Lock()
 			processed := w.processedCount
 			errors := w.errorCount
+			autoOrders := w.autoOrderCount
 			duration := time.Since(w.metricsStartTime)
 			w.mu.Unlock()
 
@@ -789,8 +888,8 @@ func (w *WebhookWorker) metricsLogger() {
 				deadLetterLen = stats.DeadLetterLength
 			}
 
-			log.Printf("📊 [WORKER] Stats: processed=%d, errors=%d, rate=%.2f/s, queue=%d, dead_letter=%d",
-				processed, errors, rate, queueLen, deadLetterLen)
+			log.Printf("📊 [WORKER] Stats: processed=%d, errors=%d, auto_orders=%d, rate=%.2f/s, queue=%d, dead_letter=%d",
+				processed, errors, autoOrders, rate, queueLen, deadLetterLen)
 		}
 	}
 }
@@ -805,4 +904,109 @@ func (w *WebhookWorker) processTikTokItem(item *services.WebhookQueueItem) error
 func (w *WebhookWorker) processInstagramItem(item *services.WebhookQueueItem) error {
 	log.Printf("⚠️ [WORKER] Instagram processing not yet implemented")
 	return nil // Don't retry - not implemented
+}
+
+// ========== NOTIFICATION HELPERS ==========
+
+// sendMessageNotification sends a push notification for new chat/comment
+func (w *WebhookWorker) sendMessageNotification(
+	ctx context.Context,
+	brand *models.BrandProfile,
+	conv *models.Conversation,
+	message string,
+	isComment bool,
+) {
+	if w.notificationService == nil || w.notificationQueue == nil {
+		return
+	}
+
+	// Determine notification type
+	notificationType := models.NotificationTypeChatMessage
+	title := "💬 New Message"
+	if isComment {
+		notificationType = models.NotificationTypeComment
+		title = "💬 New Comment"
+	}
+
+	// Truncate message for notification body
+	body := message
+	if len(body) > 100 {
+		body = body[:97] + "..."
+	}
+
+	customerName := "Customer"
+	if conv.CustomerName != nil {
+		customerName = *conv.CustomerName
+	}
+
+	// Create notification record in database
+	db := database.GetDB()
+	notification := models.Notification{
+		UserID:   brand.UserID,
+		BrandID:  &brand.ID,
+		Type:     notificationType,
+		Priority: models.NotificationPriorityNormal,
+		Title:    title,
+		Body:     customerName + ": " + body,
+	}
+
+	if err := db.Create(&notification).Error; err != nil {
+		log.Printf("⚠️ [WORKER] Failed to create notification: %v", err)
+		return
+	}
+
+	// Enqueue notification for sending
+	if err := w.notificationQueue.Enqueue(ctx, notification.ID, brand.UserID); err != nil {
+		log.Printf("⚠️ [WORKER] Failed to enqueue message notification: %v", err)
+	}
+}
+
+// sendAutoOrderNotification sends a push notification for auto-created order
+func (w *WebhookWorker) sendAutoOrderNotification(
+	ctx context.Context,
+	brand *models.BrandProfile,
+	order *models.Order,
+) {
+	if w.notificationService == nil || w.notificationQueue == nil {
+		return
+	}
+
+	customerName := "Customer"
+	if order.CustomerName != nil {
+		customerName = *order.CustomerName
+	}
+
+	// Create notification record in database
+	db := database.GetDB()
+	notification := models.Notification{
+		UserID:   brand.UserID,
+		BrandID:  &brand.ID,
+		Type:     models.NotificationTypeAutoOrder,
+		Priority: models.NotificationPriorityHigh,
+		Title:    "🛒 New Auto-Order!",
+		Body:     fmt.Sprintf("%s placed order %s (%.0f %s)", customerName, order.OrderNumber, order.TotalAmount, order.Currency),
+	}
+
+	if err := db.Create(&notification).Error; err != nil {
+		log.Printf("⚠️ [WORKER] Failed to create notification: %v", err)
+		return
+	}
+
+	// Enqueue notification for sending
+	if err := w.notificationQueue.Enqueue(ctx, notification.ID, brand.UserID); err != nil {
+		log.Printf("⚠️ [WORKER] Failed to enqueue auto-order notification: %v", err)
+	}
+}
+
+// GetStats returns worker statistics
+func (w *WebhookWorker) GetStats() map[string]interface{} {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	return map[string]interface{}{
+		"processed_count":  w.processedCount,
+		"error_count":      w.errorCount,
+		"auto_order_count": w.autoOrderCount,
+		"uptime_seconds":   time.Since(w.metricsStartTime).Seconds(),
+	}
 }

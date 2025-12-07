@@ -13,6 +13,7 @@ import (
 	"github.com/digital-artisan/auto-brand-api/internal/jobs"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
 	"github.com/digital-artisan/auto-brand-api/internal/services"
+	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/logger"
@@ -125,6 +126,14 @@ func main() {
 	// Initialize Notification Queue service
 	notificationQueueService := services.NewNotificationQueueService()
 
+	// Initialize Auto-Order service (for product code detection and auto-ordering)
+	autoOrderService := services.NewAutoOrderService()
+	log.Println("✅ Auto-order service initialized (product code detection)")
+
+	// Initialize WebSocket hub for real-time updates
+	_ = services.GetWebSocketHub() // Initialize singleton
+	log.Println("✅ WebSocket hub initialized (real-time updates)")
+
 	// Initialize cron scheduler
 	scheduler := jobs.NewScheduler()
 
@@ -219,16 +228,20 @@ func main() {
 
 	// Initialize and start Webhook Worker (processes messages from Redis queue)
 	// This worker can handle millions of messages
+	// Now includes: auto-order detection, WebSocket broadcasting, push notifications
 	webhookWorker := jobs.NewWebhookWorker(
 		webhookQueueService,
 		facebookService,
 		conversationAIService,
-		cfg.JWTSecret, // encryption key for tokens
-		3,             // number of worker goroutines
+		autoOrderService,         // NEW: Auto-order detection and creation
+		notificationService,      // NEW: Push notifications
+		notificationQueueService, // NEW: Notification queue
+		cfg.JWTSecret,            // encryption key for tokens
+		3,                        // number of worker goroutines
 	)
 	webhookWorker.Start()
 	defer webhookWorker.Stop()
-	log.Println("✅ Webhook worker started (3 goroutines)")
+	log.Println("✅ Webhook worker started (3 goroutines, with auto-order + notifications)")
 
 	// Initialize and start Notification Worker (sends push notifications)
 	notificationWorker := jobs.NewNotificationWorker(
@@ -240,8 +253,11 @@ func main() {
 	defer notificationWorker.Stop()
 	log.Println("✅ Notification worker started (3 goroutines)")
 
+	// Initialize WebSocket handler
+	wsHandler := handlers.NewWebSocketHandler(cfg.JWTSecret)
+
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, tiktokService, webhookQueueService, phapayService, notificationService, notificationQueueService)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, tiktokService, webhookQueueService, phapayService, notificationService, notificationQueueService, wsHandler)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -266,9 +282,20 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, tiktokService *services.TikTokService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, tiktokService *services.TikTokService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService, wsHandler *handlers.WebSocketHandler) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
+
+	// WebSocket endpoint for real-time updates
+	// Connect with: ws://localhost:8080/ws?token=<jwt_token>
+	app.Use("/ws", func(c *fiber.Ctx) error {
+		if websocket.IsWebSocketUpgrade(c) {
+			c.Locals("allowed", true)
+			return c.Next()
+		}
+		return fiber.ErrUpgradeRequired
+	})
+	app.Get("/ws", websocket.New(wsHandler.Upgrade))
 
 	// API version group
 	api := app.Group("/api")
@@ -379,14 +406,17 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Delete("/:id/logo", brandHandler.DeleteLogo)
 
 	// Product endpoints (product catalog management)
-	brands.Post("/:id/products", productHandler.CreateProduct) // Create product for brand
-	brands.Get("/:id/products", productHandler.ListProducts)   // List all products for brand
+	brands.Post("/:id/products", productHandler.CreateProduct)                 // Create product for brand
+	brands.Get("/:id/products", productHandler.ListProducts)                   // List all products for brand
+	brands.Get("/:id/products/search", productHandler.SearchProducts)          // Search products by name/code
+	brands.Get("/:id/products/by-code/:code", productHandler.GetProductByCode) // Get product by SKU/code (for auto-order)
 
 	// Product management endpoints (access by product_id)
 	products := v1.Group("/products", authMiddleware)
-	products.Get("/:product_id", productHandler.GetProduct)       // Get specific product
-	products.Put("/:product_id", productHandler.UpdateProduct)    // Update product
-	products.Delete("/:product_id", productHandler.DeleteProduct) // Delete product
+	products.Get("/:product_id", productHandler.GetProduct)          // Get specific product
+	products.Put("/:product_id", productHandler.UpdateProduct)       // Update product
+	products.Patch("/:product_id/stock", productHandler.UpdateStock) // Update stock quantity
+	products.Delete("/:product_id", productHandler.DeleteProduct)    // Delete product
 
 	// Social connection endpoints (OAuth flow - fallback)
 	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)       // Get OAuth URL (fallback for web)
@@ -519,6 +549,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Notification queue stats
 	admin.Get("/notifications/queue-stats", notificationHandler.GetQueueStats)
+
+	// WebSocket stats
+	admin.Get("/websocket/stats", wsHandler.GetStats)
 
 	// 404 handler
 	app.Use(func(c *fiber.Ctx) error {

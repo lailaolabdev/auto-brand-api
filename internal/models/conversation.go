@@ -23,18 +23,34 @@ const (
 type ConversationState string
 
 const (
-	StateNew            ConversationState = "new"             // Just started
-	StateBrowsing       ConversationState = "browsing"        // Customer looking at products
-	StateInquiry        ConversationState = "inquiry"         // Customer asking questions
-	StateInterested     ConversationState = "interested"      // Customer shows interest
-	StateCollectingInfo ConversationState = "collecting_info" // Collecting address/details
-	StateOrderCreated   ConversationState = "order_created"   // Order created, awaiting payment
-	StatePaymentSent    ConversationState = "payment_sent"    // Payment link sent
-	StatePaid           ConversationState = "paid"            // Payment confirmed
-	StateDelivering     ConversationState = "delivering"      // Being delivered
-	StateCompleted      ConversationState = "completed"       // Delivered successfully
-	StateCancelled      ConversationState = "cancelled"       // Customer cancelled
-	StateAbandoned      ConversationState = "abandoned"       // No response for 24h+
+	// === Initial States ===
+	StateNew      ConversationState = "new"      // Just started
+	StateBrowsing ConversationState = "browsing" // Customer looking at products
+	StateInquiry  ConversationState = "inquiry"  // Customer asking questions
+
+	// === Auto-Order Flow States ===
+	StateProductDetected     ConversationState = "product_detected"     // Product code detected, waiting confirmation
+	StateWaitingConfirmation ConversationState = "waiting_confirmation" // Asked customer to confirm order
+	StateCollectingAddress   ConversationState = "collecting_address"   // Confirmed, now collecting address
+	StateCollectingPhone     ConversationState = "collecting_phone"     // Got address, need phone
+	StateCollectingPayment   ConversationState = "collecting_payment"   // Got contact, asking payment method
+
+	// === Order Created States ===
+	StateOrderCreated ConversationState = "order_created" // Order created, awaiting payment
+	StatePaymentSent  ConversationState = "payment_sent"  // Payment link/QR sent
+	StatePaid         ConversationState = "paid"          // Payment confirmed
+
+	// === Delivery States ===
+	StateDelivering ConversationState = "delivering" // Being delivered
+	StateCompleted  ConversationState = "completed"  // Delivered successfully
+
+	// === End States ===
+	StateCancelled ConversationState = "cancelled" // Customer cancelled
+	StateAbandoned ConversationState = "abandoned" // No response for 24h+
+
+	// === Legacy States ===
+	StateInterested     ConversationState = "interested"      // Customer shows interest (legacy)
+	StateCollectingInfo ConversationState = "collecting_info" // Generic info collection (legacy)
 )
 
 // Conversation represents a chat conversation with a customer
@@ -101,11 +117,13 @@ type ConversationContext struct {
 	// Customer preferences
 	PreferredSize  *string `json:"preferred_size,omitempty"`
 	PreferredColor *string `json:"preferred_color,omitempty"`
-	Quantity       *int    `json:"quantity,omitempty"`
 	DeliveryTime   *string `json:"delivery_time,omitempty"`
-	PaymentMethod  *string `json:"payment_method,omitempty"` // "qr", "cod", "transfer"
+	PaymentMethod  *string `json:"payment_method,omitempty"` // "cod", "qr", "transfer"
 
-	// Order details being collected
+	// === Pending Order (before creation) ===
+	PendingOrder *PendingOrderContext `json:"pending_order,omitempty"`
+
+	// Order details being collected (legacy)
 	OrderItems []ConversationOrderItem `json:"order_items,omitempty"`
 
 	// Special notes
@@ -113,13 +131,111 @@ type ConversationContext struct {
 
 	// Last few messages for AI context
 	RecentMessages []string `json:"recent_messages,omitempty"`
+
+	// Last AI analysis
+	LastIntent      string   `json:"last_intent,omitempty"`
+	ExtractedCodes  []string `json:"extracted_codes,omitempty"`  // Product codes found in message
+	ConfirmationMsg string   `json:"confirmation_msg,omitempty"` // The order confirmation message we sent
+}
+
+// PendingOrderContext holds the order being built before creation
+type PendingOrderContext struct {
+	Items       []ConversationOrderItem `json:"items"`
+	TotalAmount float64                 `json:"total_amount"`
+	Currency    string                  `json:"currency"`
+
+	// Customer info being collected
+	CustomerName    *string `json:"customer_name,omitempty"`
+	CustomerPhone   *string `json:"customer_phone,omitempty"`
+	CustomerAddress *string `json:"customer_address,omitempty"`
+
+	// Delivery/Payment
+	PaymentMethod string  `json:"payment_method,omitempty"` // "cod", "qr", "transfer"
+	DeliveryNotes *string `json:"delivery_notes,omitempty"`
+
+	// Status
+	IsConfirmed      bool `json:"is_confirmed"`       // Customer confirmed the items
+	HasAddress       bool `json:"has_address"`        // Address collected
+	HasPhone         bool `json:"has_phone"`          // Phone collected
+	HasPaymentMethod bool `json:"has_payment_method"` // Payment method chosen
 }
 
 // ConversationOrderItem represents an item being ordered in conversation
 type ConversationOrderItem struct {
 	ProductID   uuid.UUID `json:"product_id"`
+	ProductCode string    `json:"product_code"` // "AA01", "B02", etc.
 	ProductName string    `json:"product_name"`
 	Quantity    int       `json:"quantity"`
-	Price       float64   `json:"price"`
+	UnitPrice   float64   `json:"unit_price"`
+	TotalPrice  float64   `json:"total_price"`
 	Variant     *string   `json:"variant,omitempty"` // Size, color, etc.
+	Currency    string    `json:"currency"`
+}
+
+// GetPendingOrderTotal calculates the total of pending order
+func (ctx *ConversationContext) GetPendingOrderTotal() float64 {
+	if ctx.PendingOrder == nil {
+		return 0
+	}
+	total := 0.0
+	for _, item := range ctx.PendingOrder.Items {
+		total += item.TotalPrice
+	}
+	return total
+}
+
+// AddItemToPendingOrder adds a product to the pending order
+func (ctx *ConversationContext) AddItemToPendingOrder(product *Product, quantity int) {
+	if ctx.PendingOrder == nil {
+		ctx.PendingOrder = &PendingOrderContext{
+			Items:    []ConversationOrderItem{},
+			Currency: product.Currency,
+		}
+	}
+
+	price := 0.0
+	if product.Price != nil {
+		price = *product.Price
+	}
+
+	item := ConversationOrderItem{
+		ProductID:   product.ID,
+		ProductCode: product.GetProductCode(),
+		ProductName: product.GetDisplayName(),
+		Quantity:    quantity,
+		UnitPrice:   price,
+		TotalPrice:  price * float64(quantity),
+		Currency:    product.Currency,
+	}
+
+	// Check if product already in order
+	for i, existing := range ctx.PendingOrder.Items {
+		if existing.ProductID == product.ID {
+			// Update quantity
+			ctx.PendingOrder.Items[i].Quantity += quantity
+			ctx.PendingOrder.Items[i].TotalPrice = ctx.PendingOrder.Items[i].UnitPrice * float64(ctx.PendingOrder.Items[i].Quantity)
+			ctx.PendingOrder.TotalAmount = ctx.GetPendingOrderTotal()
+			return
+		}
+	}
+
+	// Add new item
+	ctx.PendingOrder.Items = append(ctx.PendingOrder.Items, item)
+	ctx.PendingOrder.TotalAmount = ctx.GetPendingOrderTotal()
+}
+
+// ClearPendingOrder clears the pending order
+func (ctx *ConversationContext) ClearPendingOrder() {
+	ctx.PendingOrder = nil
+}
+
+// IsReadyToCreateOrder returns true if we have all info needed to create order
+func (ctx *ConversationContext) IsReadyToCreateOrder() bool {
+	if ctx.PendingOrder == nil || len(ctx.PendingOrder.Items) == 0 {
+		return false
+	}
+	return ctx.PendingOrder.IsConfirmed &&
+		ctx.PendingOrder.HasAddress &&
+		ctx.PendingOrder.HasPhone &&
+		ctx.PendingOrder.HasPaymentMethod
 }

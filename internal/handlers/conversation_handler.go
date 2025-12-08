@@ -122,12 +122,86 @@ func (h *ConversationHandler) ListConversations(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch conversations"})
 	}
 
+	// Build response with latest message for each conversation
+	type ConversationWithLatestMessage struct {
+		models.Conversation
+		LatestMessage *LatestMessagePreview `json:"latest_message,omitempty"`
+	}
+
+	result := make([]ConversationWithLatestMessage, len(conversations))
+	conversationIDs := make([]uuid.UUID, len(conversations))
+	for i, conv := range conversations {
+		conversationIDs[i] = conv.ID
+		result[i] = ConversationWithLatestMessage{Conversation: conv}
+	}
+
+	// Fetch latest message for each conversation in a single query
+	if len(conversationIDs) > 0 {
+		var latestMessages []models.ConversationMessage
+		// Get the most recent message for each conversation
+		subQuery := db.Model(&models.ConversationMessage{}).
+			Select("conversation_id, MAX(created_at) as max_created_at").
+			Where("conversation_id IN ?", conversationIDs).
+			Group("conversation_id")
+
+		db.Model(&models.ConversationMessage{}).
+			Joins("JOIN (?) as sub ON conversation_messages.conversation_id = sub.conversation_id AND conversation_messages.created_at = sub.max_created_at", subQuery).
+			Where("conversation_messages.conversation_id IN ?", conversationIDs).
+			Find(&latestMessages)
+
+		// Map latest messages to conversations
+		latestMsgMap := make(map[uuid.UUID]*models.ConversationMessage)
+		for i := range latestMessages {
+			latestMsgMap[latestMessages[i].ConversationID] = &latestMessages[i]
+		}
+
+		for i := range result {
+			if msg, ok := latestMsgMap[result[i].ID]; ok {
+				preview := truncateMessage(msg.Content, 100)
+				result[i].LatestMessage = &LatestMessagePreview{
+					ID:        msg.ID.String(),
+					Content:   preview,
+					Sender:    string(msg.Sender),
+					Type:      string(msg.Type),
+					CreatedAt: msg.CreatedAt,
+					IsRead:    msg.IsRead,
+				}
+			}
+		}
+	}
+
 	log.Printf("✅ [CONVERSATION_HANDLER] Found %d conversations for brand %s", len(conversations), brandID)
 
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"data":  conversations,
+		"data":  result,
 		"count": count,
 	})
+}
+
+// LatestMessagePreview represents a preview of the latest message in a conversation
+type LatestMessagePreview struct {
+	ID        string    `json:"id"`
+	Content   string    `json:"content"` // Truncated content for preview
+	Sender    string    `json:"sender"`  // "customer", "ai", "human"
+	Type      string    `json:"type"`    // "text", "image", etc.
+	CreatedAt time.Time `json:"created_at"`
+	IsRead    bool      `json:"is_read"`
+}
+
+// truncateMessage truncates a message to the specified length
+func truncateMessage(message string, maxLength int) string {
+	if len(message) <= maxLength {
+		return message
+	}
+	// Find the last space before maxLength to avoid cutting words
+	lastSpace := maxLength
+	for i := maxLength - 1; i >= 0 && i > maxLength-20; i-- {
+		if message[i] == ' ' {
+			lastSpace = i
+			break
+		}
+	}
+	return message[:lastSpace] + "..."
 }
 
 // GetConversation returns a specific conversation with its messages

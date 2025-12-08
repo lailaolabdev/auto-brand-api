@@ -336,28 +336,64 @@ func (h *WebSocketHub) BroadcastToAll(message *WebSocketMessage) {
 // Convenience Broadcast Methods
 // ===================================
 
+// NewMessageData contains all data for a new message broadcast
+type NewMessageData struct {
+	ConversationID    string  `json:"conversation_id"`
+	MessageID         string  `json:"message_id"`                    // Our UUID
+	PlatformMessageID string  `json:"platform_message_id,omitempty"` // Facebook's mid or comment_id
+	Message           string  `json:"message"`
+	CustomerName      string  `json:"customer_name"`
+	CustomerAvatar    *string `json:"customer_avatar,omitempty"`
+	Platform          string  `json:"platform"`
+	Sender            string  `json:"sender"` // "customer", "ai", "human"
+}
+
+// NewCommentData contains all data for a new comment broadcast
+type NewCommentData struct {
+	ConversationID    string  `json:"conversation_id"`
+	MessageID         string  `json:"message_id"`                    // Our UUID
+	PlatformMessageID string  `json:"platform_message_id,omitempty"` // Facebook's comment_id
+	PostID            string  `json:"post_id"`
+	Message           string  `json:"message"` // Use "message" to match Facebook's naming
+	CustomerName      string  `json:"customer_name"`
+	CustomerAvatar    *string `json:"customer_avatar,omitempty"`
+	Platform          string  `json:"platform"`
+	Sender            string  `json:"sender"` // "customer", "ai", "human"
+}
+
 // SendNewMessage broadcasts a new chat message to brand subscribers
-func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, conversationID, customerName, messageText, platform string) {
+// ENHANCED: Now includes message_id and platform_message_id for frontend sync
+func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, data *NewMessageData) {
 	h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewMessage,
 		Data: map[string]interface{}{
-			"conversation_id": conversationID,
-			"customer_name":   customerName,
-			"message":         messageText,
-			"platform":        platform,
+			"conversation_id":     data.ConversationID,
+			"message_id":          data.MessageID,
+			"platform_message_id": data.PlatformMessageID,
+			"message":             data.Message,
+			"customer_name":       data.CustomerName,
+			"customer_avatar":     data.CustomerAvatar,
+			"platform":            data.Platform,
+			"sender":              data.Sender,
 		},
 	})
 }
 
 // SendNewComment broadcasts a new comment to brand subscribers
-func (h *WebSocketHub) SendNewComment(brandID uuid.UUID, postID, customerName, commentText, platform string) {
+// ENHANCED: Now includes conversation_id, message_id, and uses "message" field (matching FB)
+func (h *WebSocketHub) SendNewComment(brandID uuid.UUID, data *NewCommentData) {
 	h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewComment,
 		Data: map[string]interface{}{
-			"post_id":       postID,
-			"customer_name": customerName,
-			"comment":       commentText,
-			"platform":      platform,
+			"conversation_id":     data.ConversationID,
+			"message_id":          data.MessageID,
+			"platform_message_id": data.PlatformMessageID,
+			"post_id":             data.PostID,
+			"message":             data.Message,
+			"customer_name":       data.CustomerName,
+			"customer_avatar":     data.CustomerAvatar,
+			"platform":            data.Platform,
+			"sender":              data.Sender,
 		},
 	})
 }

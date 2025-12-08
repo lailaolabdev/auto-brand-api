@@ -8569,6 +8569,27 @@ ws:pubsub:all                  → Global broadcast channel
 
 ---
 
+## WebSocket Real-Time API
+
+For comprehensive WebSocket documentation, see **[websocket_api_doc.md](websocket_api_doc.md)**.
+
+### Quick Reference
+
+| Event | Direction | Description |
+|-------|-----------|-------------|
+| `new_message` | Server → Client | New Messenger chat message |
+| `new_comment` | Server → Client | New Facebook comment |
+| `new_order` | Server → Client | Order created (auto or manual) |
+| `order_update` | Server → Client | Order status changed |
+| `ai_response` | Server → Client | AI generated a reply |
+| `typing` | Server → Client | Customer typing indicator |
+| `unread_count_update` | Server → Client | Unread counts changed |
+| `ping` / `pong` | Bidirectional | Keep-alive heartbeat |
+| `subscribe` | Client → Server | Subscribe to brand events |
+| `mark_read` | Client → Server | Mark messages as read |
+
+---
+
 ## Support
 
 **Documentation:** https://docs.yourapp.com  
@@ -8577,7 +8598,23 @@ ws:pubsub:all                  → Global broadcast channel
 
 ---
 
-**Last Updated:** 2025-12-07  
-**Version:** 2.18.0 - Automatic Webhook Subscription  
-**Follows:** Stripe, GitHub, Shopify patterns  
-**NEW:** 🔔 Facebook Pages now auto-subscribe to webhooks! Without this, connected pages won't receive messages/comments.
+**Last Updated:** 2025-01-08  
+**Version:** 2.19.0 - Enhanced WebSocket Real-Time Events  
+**Follows:** Stripe, GitHub, Shopify patterns
+
+### What's New in v2.19.0
+
+🚀 **Enhanced WebSocket Events:**
+- `new_comment` now includes `conversation_id`, `message_id`, `customer_avatar`
+- `new_message` now includes `message_id`, `platform_message_id`
+- Renamed `comment` → `message` in `new_comment` (matches Facebook's format)
+- Added `sender` field to identify message source
+
+📱 **Chat List Improvements:**
+- `GET /brands/:id/conversations` now includes `latest_message` preview
+- Shows truncated content, sender, type, and read status
+
+⚡ **Performance:**
+- Pre-generated UUIDs for instant message delivery
+- Messages broadcast immediately, then saved to DB
+- Consistent IDs between WebSocket events and database

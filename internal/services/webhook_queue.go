@@ -40,6 +40,7 @@ type FacebookWebhookPayload struct {
 	PostbackTitle   string `json:"postback_title,omitempty"`
 	PostbackPayload string `json:"postback_payload,omitempty"`
 	CustomerName    string `json:"customer_name,omitempty"`
+	CustomerAvatar  string `json:"customer_avatar,omitempty"` // Profile photo URL
 	Timestamp       int64  `json:"timestamp"`
 }
 

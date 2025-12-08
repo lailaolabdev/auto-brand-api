@@ -211,9 +211,10 @@ func (w *WebhookWorker) handleFacebookMessage(ctx context.Context, payload *serv
 		ctx,
 		payload.PageID,
 		payload.SenderID,
-		payload.CustomerName, // Pass customer name
+		payload.CustomerName,   // Customer name from webhook
+		payload.CustomerAvatar, // Customer avatar URL from webhook
 		payload.MessageText,
-		payload.MessageID,
+		payload.MessageID, // Facebook's mid
 		"messenger",
 		nil,
 	)
@@ -229,9 +230,10 @@ func (w *WebhookWorker) handleFacebookComment(ctx context.Context, payload *serv
 		ctx,
 		payload.PageID,
 		payload.SenderID,
-		payload.CustomerName, // Pass customer name
+		payload.CustomerName,   // Customer name from webhook
+		payload.CustomerAvatar, // Customer avatar URL (may be empty for comments)
 		payload.MessageText,
-		payload.CommentID,
+		payload.CommentID, // Facebook's comment_id
 		"facebook",
 		&payload.PostID,
 	)
@@ -265,22 +267,25 @@ func (w *WebhookWorker) handleFacebookPostback(ctx context.Context, payload *ser
 		ctx,
 		payload.PageID,
 		payload.SenderID,
-		payload.CustomerName, // Pass customer name
+		payload.CustomerName,   // Customer name from webhook
+		payload.CustomerAvatar, // Customer avatar URL from webhook
 		message,
-		"",
+		"", // No platform message ID for postbacks
 		"messenger",
 		nil,
 	)
 }
 
 // handleIncomingMessage is the core message processing logic
+// OPTIMIZED: Pre-generates message UUID, broadcasts immediately, then saves to DB
 func (w *WebhookWorker) handleIncomingMessage(
 	ctx context.Context,
 	pageID string,
 	senderID string,
 	customerName string, // Customer name from webhook
+	customerAvatar string, // Customer avatar URL from webhook
 	message string,
-	messageID string,
+	platformMessageID string, // Facebook's comment_id or mid
 	platform string,
 	postID *string,
 ) error {
@@ -304,13 +309,17 @@ func (w *WebhookWorker) handleIncomingMessage(
 	var products []models.Product
 	db.Where("brand_id = ? AND status = ?", brand.ID, models.ProductStatusActive).Limit(50).Find(&products)
 
-	// Find or create conversation (with customer name)
-	conv, err := w.findOrCreateConversation(ctx, &brand, senderID, customerName, platform, postID)
+	// Find or create conversation (with customer name and avatar)
+	conv, err := w.findOrCreateConversation(ctx, &brand, senderID, customerName, customerAvatar, platform, postID)
 	if err != nil {
 		return err
 	}
 
-	// ========== BROADCAST TO WEBSOCKET (Real-time update) ==========
+	// ========== PRE-GENERATE MESSAGE UUID (Option C - Fast + Robust) ==========
+	// Generate UUID BEFORE broadcasting so frontend gets consistent ID
+	preGeneratedMsgID := uuid.New()
+
+	// Resolve display name
 	displayName := "Customer"
 	if conv.CustomerName != nil && *conv.CustomerName != "" {
 		displayName = *conv.CustomerName
@@ -318,24 +327,54 @@ func (w *WebhookWorker) handleIncomingMessage(
 		displayName = customerName
 	}
 
+	// Resolve avatar
+	var avatarPtr *string
+	if conv.CustomerProfilePhoto != nil && *conv.CustomerProfilePhoto != "" {
+		avatarPtr = conv.CustomerProfilePhoto
+	} else if customerAvatar != "" {
+		avatarPtr = &customerAvatar
+	}
+
+	// ========== BROADCAST TO WEBSOCKET IMMEDIATELY (Real-time update) ==========
+	// Frontend receives message instantly with all IDs for proper sync
 	if postID != nil {
 		// This is a comment
-		w.wsHub.SendNewComment(brand.ID, *postID, displayName, message, platform)
+		w.wsHub.SendNewComment(brand.ID, &services.NewCommentData{
+			ConversationID:    conv.ID.String(),
+			MessageID:         preGeneratedMsgID.String(),
+			PlatformMessageID: platformMessageID,
+			PostID:            *postID,
+			Message:           message,
+			CustomerName:      displayName,
+			CustomerAvatar:    avatarPtr,
+			Platform:          platform,
+			Sender:            "customer",
+		})
 	} else {
 		// This is a chat message
-		w.wsHub.SendNewMessage(brand.ID, conv.ID.String(), displayName, message, platform)
+		w.wsHub.SendNewMessage(brand.ID, &services.NewMessageData{
+			ConversationID:    conv.ID.String(),
+			MessageID:         preGeneratedMsgID.String(),
+			PlatformMessageID: platformMessageID,
+			Message:           message,
+			CustomerName:      displayName,
+			CustomerAvatar:    avatarPtr,
+			Platform:          platform,
+			Sender:            "customer",
+		})
 	}
 
 	// ========== SEND PUSH NOTIFICATION (if enabled) ==========
 	w.sendMessageNotification(ctx, &brand, conv, message, postID != nil)
 
-	// Save incoming message
+	// ========== SAVE MESSAGE TO DB (with pre-generated UUID) ==========
 	customerMsg := models.ConversationMessage{
+		ID:                preGeneratedMsgID, // Use pre-generated UUID!
 		ConversationID:    conv.ID,
 		Sender:            models.SenderCustomer,
 		Type:              models.TypeText,
 		Content:           message,
-		PlatformMessageID: &messageID,
+		PlatformMessageID: &platformMessageID,
 	}
 
 	// ========== TRY AUTO-ORDER FIRST (Product code detection) ==========
@@ -544,7 +583,7 @@ func (w *WebhookWorker) handleIncomingMessage(
 	}
 
 	// Send the response via Facebook API
-	w.sendResponse(ctx, &connection, senderID, platform, responseResult, postID, messageID)
+	w.sendResponse(ctx, &connection, senderID, platform, responseResult, postID, platformMessageID)
 
 	return nil
 }
@@ -761,6 +800,7 @@ func (w *WebhookWorker) findOrCreateConversation(
 	brand *models.BrandProfile,
 	customerID string,
 	customerName string, // Customer name from webhook
+	customerAvatar string, // Customer avatar URL from webhook
 	platform string,
 	postID *string,
 ) (*models.Conversation, error) {
@@ -778,29 +818,40 @@ func (w *WebhookWorker) findOrCreateConversation(
 
 	err := query.Order("created_at DESC").First(&conv).Error
 	if err == nil {
-		// Update customer name if it was empty and we now have it
+		// Update customer name and avatar if they were empty
+		updates := map[string]interface{}{}
 		if (conv.CustomerName == nil || *conv.CustomerName == "") && customerName != "" {
 			conv.CustomerName = &customerName
-			db.Model(&conv).Update("customer_name", customerName)
-			log.Printf("✅ [WORKER] Updated customer name for conversation %s: %s", conv.ID, customerName)
+			updates["customer_name"] = customerName
+		}
+		if (conv.CustomerProfilePhoto == nil || *conv.CustomerProfilePhoto == "") && customerAvatar != "" {
+			conv.CustomerProfilePhoto = &customerAvatar
+			updates["customer_profile_photo"] = customerAvatar
+		}
+		if len(updates) > 0 {
+			db.Model(&conv).Updates(updates)
+			log.Printf("✅ [WORKER] Updated customer info for conversation %s: name=%s", conv.ID, customerName)
 		}
 		return &conv, nil
 	}
 
-	// Create new conversation with customer name
+	// Create new conversation with customer name and avatar
 	conv = models.Conversation{
 		BrandID:            brand.ID,
 		UserID:             brand.UserID,
 		Platform:           models.ConversationPlatform(platform),
 		CustomerPlatformID: customerID,
-		CustomerName:       &customerName, // Set customer name!
 		PostID:             postID,
 		State:              models.StateNew,
 	}
 
-	// Only set customer name if it's not empty
-	if customerName == "" {
-		conv.CustomerName = nil
+	// Set customer name if not empty
+	if customerName != "" {
+		conv.CustomerName = &customerName
+	}
+	// Set customer avatar if not empty
+	if customerAvatar != "" {
+		conv.CustomerProfilePhoto = &customerAvatar
 	}
 
 	if err := db.Create(&conv).Error; err != nil {

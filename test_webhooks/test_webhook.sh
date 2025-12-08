@@ -13,10 +13,38 @@ set -e
 WEBHOOK_URL="${WEBHOOK_URL:-http://localhost:8080/api/v1/webhooks/facebook}"
 PAGE_ID="${PAGE_ID:-195834383623064}"
 PAGE_NAME="${PAGE_NAME:-Test Page}"
+POST_ID="${POST_ID:-111222333444}"
+
+# Default user (can be overridden)
 USER_ID="${USER_ID:-9876543210}"
 USER_PSID="${USER_PSID:-9876543210}"
 USER_NAME="${USER_NAME:-Test Customer}"
-POST_ID="${POST_ID:-111222333444}"
+
+# =============================================================================
+# Test Users (Realistic Lao names for multi-user testing)
+# =============================================================================
+# User IDs
+USER1_ID="1001234567890"
+USER2_ID="1002345678901"
+USER3_ID="1003456789012"
+USER4_ID="1004567890123"
+USER5_ID="1005678901234"
+USER6_ID="1006789012345"
+USER7_ID="1007890123456"
+USER8_ID="1008901234567"
+
+# User Names (Lao)
+USER1_NAME="ມາວ ນ້ຳວິພາວ"
+USER2_NAME="ຍິມຍິມ ມຸກສະຫວັນ"
+USER3_NAME="ວັນ ນອຍ ແກ້ວວົງຄຳບັງ"
+USER4_NAME="ຊລັ່ວ ຊື່ບພະມື່ງ"
+USER5_NAME="ນິງ ສຸກວິມານ ແພງໂສດຕາ"
+USER6_NAME="ບັງທອງ ພະສະຫວັນນະວີ"
+USER7_NAME="ອາເລັກ ວັນຫະນະວົງ"
+USER8_NAME="ທິບພະພອນ ໂພທິລາດ"
+
+# Product codes for realistic testing
+PRODUCT_CODES="P100 S67 N44 X10 A001 B002 C003"
 
 # Colors for output
 RED='\033[0;31m'
@@ -68,6 +96,42 @@ get_timestamp_ms() {
 # Generate random ID
 random_id() {
     echo $((RANDOM * RANDOM))
+}
+
+# Get random user (1-8)
+get_random_user_index() {
+    echo $((RANDOM % 8 + 1))
+}
+
+# Get user by index
+get_user_id() {
+    local idx=$1
+    case $idx in
+        1) echo "$USER1_ID" ;;
+        2) echo "$USER2_ID" ;;
+        3) echo "$USER3_ID" ;;
+        4) echo "$USER4_ID" ;;
+        5) echo "$USER5_ID" ;;
+        6) echo "$USER6_ID" ;;
+        7) echo "$USER7_ID" ;;
+        8) echo "$USER8_ID" ;;
+        *) echo "$USER1_ID" ;;
+    esac
+}
+
+get_user_name() {
+    local idx=$1
+    case $idx in
+        1) echo "$USER1_NAME" ;;
+        2) echo "$USER2_NAME" ;;
+        3) echo "$USER3_NAME" ;;
+        4) echo "$USER4_NAME" ;;
+        5) echo "$USER5_NAME" ;;
+        6) echo "$USER6_NAME" ;;
+        7) echo "$USER7_NAME" ;;
+        8) echo "$USER8_NAME" ;;
+        *) echo "$USER1_NAME" ;;
+    esac
 }
 
 # Replace template variables in payload
@@ -365,6 +429,146 @@ EOF
 }
 
 # =============================================================================
+# Lao E-commerce Comment Patterns (Realistic)
+# =============================================================================
+
+# Send comment from a specific user
+send_comment_from_user() {
+    local user_idx=$1
+    local message=$2
+    local user_id=$(get_user_id $user_idx)
+    local user_name=$(get_user_name $user_idx)
+    
+    print_info "Comment from: $user_name"
+    
+    local payload=$(cat <<EOF
+{
+  "object": "page",
+  "entry": [{
+    "id": "$PAGE_ID",
+    "time": $(get_timestamp),
+    "changes": [{
+      "field": "feed",
+      "value": {
+        "from": {"id": "$user_id", "name": "$user_name"},
+        "item": "comment",
+        "comment_id": "${PAGE_ID}_$(random_id)",
+        "post_id": "${PAGE_ID}_${POST_ID}",
+        "parent_id": "${PAGE_ID}_${POST_ID}",
+        "verb": "add",
+        "message": "$message",
+        "created_time": $(get_timestamp)
+      }
+    }]
+  }]
+}
+EOF
+)
+    send_webhook "$payload" "Comment: $message"
+}
+
+# Test: Lao simple code pattern (P100=2)
+test_lao_simple() {
+    print_header "Testing: Lao Simple Order Pattern (CODE=QTY)"
+    send_comment_from_user 1 "P100=2"
+}
+
+# Test: Lao code with color (S67/ດຳ)
+test_lao_color() {
+    print_header "Testing: Lao Order with Color (CODE/COLOR)"
+    send_comment_from_user 2 "S67/ດຳ"
+}
+
+# Test: Lao multiple items (S67/ດຳ2 ນ້ຳຕານ1)
+test_lao_multi() {
+    print_header "Testing: Lao Multiple Items Order"
+    send_comment_from_user 3 "S67/ດຳ2 ນ້ຳຕານ1"
+}
+
+# Test: Lao just code (N44)
+test_lao_code_only() {
+    print_header "Testing: Lao Code Only (implies qty=1)"
+    send_comment_from_user 4 "N44"
+}
+
+# Test: Lao code with quantity and color variations
+test_lao_variation() {
+    print_header "Testing: Lao Order Variations"
+    send_comment_from_user 5 "X10 ຂາວ 3ອັນ"
+}
+
+# Test: Thai/Lao mixed pattern
+test_thai_lao() {
+    print_header "Testing: Thai/Lao Mixed Order"
+    send_comment_from_user 6 "สั่ง P100 2 ชิ้น ส่งเวียงจันทน์"
+}
+
+# Test: Multiple users commenting (simulates real busy page)
+test_multi_users() {
+    print_header "Testing: Multiple Users Ordering (Busy Page Simulation)"
+    echo ""
+    print_info "Simulating 5 different customers ordering..."
+    echo ""
+    
+    send_comment_from_user 1 "P100=2"
+    sleep 1
+    
+    send_comment_from_user 2 "S67/ດຳ"
+    sleep 1
+    
+    send_comment_from_user 3 "P100=5"
+    sleep 1
+    
+    send_comment_from_user 4 "N44/ຂາວ"
+    sleep 1
+    
+    send_comment_from_user 5 "X10=3"
+    
+    echo ""
+    print_success "Multi-user test completed! Check that each user has separate conversation."
+}
+
+# Test: All Lao e-commerce patterns
+test_lao_all() {
+    print_header "Testing: All Lao E-commerce Patterns"
+    echo ""
+    
+    # Pattern 1: CODE=QTY
+    send_comment_from_user 1 "P100=2"
+    sleep 2
+    
+    # Pattern 2: CODE/COLOR
+    send_comment_from_user 2 "S67/ດຳ"
+    sleep 2
+    
+    # Pattern 3: CODE/COLOR QTY
+    send_comment_from_user 3 "S67/ນ້ຳຕານ 2"
+    sleep 2
+    
+    # Pattern 4: CODE only
+    send_comment_from_user 4 "N44"
+    sleep 2
+    
+    # Pattern 5: CODE COLOR QTY (spaces)
+    send_comment_from_user 5 "X10 ຂາວ 3"
+    sleep 2
+    
+    # Pattern 6: Multiple items
+    send_comment_from_user 6 "P100=2 S67=1"
+    sleep 2
+    
+    # Pattern 7: Thai style
+    send_comment_from_user 7 "สั่ง P100 จำนวน 3"
+    sleep 2
+    
+    # Pattern 8: With emoji
+    send_comment_from_user 8 "🛒 P100=2 ສົ່ງດ່ວນ"
+    
+    echo ""
+    print_success "All Lao patterns tested!"
+}
+
+# =============================================================================
 # Scenario Tests
 # =============================================================================
 
@@ -428,6 +632,40 @@ scenario_inquiry() {
     print_success "Inquiry scenario completed!"
 }
 
+# Scenario: Lao Real E-commerce (realistic busy page)
+scenario_lao_ecommerce() {
+    print_header "SCENARIO: Lao E-commerce (Realistic Busy Page)"
+    echo ""
+    print_info "Simulating real Lao Facebook page with multiple customers..."
+    echo ""
+    
+    send_comment_from_user 1 "P100=2"
+    sleep 1
+    
+    send_comment_from_user 2 "S67/ດຳ"
+    sleep 1
+    
+    send_comment_from_user 3 "ສັ່ງ N44 ສີຂາວ 2 ອັນ"
+    sleep 1
+    
+    send_comment_from_user 4 "P100=5"
+    sleep 1
+    
+    send_comment_from_user 5 "X10/ນ້ຳເງິນ 3"
+    sleep 1
+    
+    send_comment_from_user 6 "S67/ດຳ2 ນ້ຳຕານ1"
+    sleep 1
+    
+    send_comment_from_user 7 "N44"
+    sleep 1
+    
+    send_comment_from_user 8 "🛒 P100 ເອົາ 3 ສົ່ງດ່ວນ"
+    
+    echo ""
+    print_success "Lao e-commerce scenario completed! Check AI Conversations for 8 separate chats."
+}
+
 # =============================================================================
 # Test All
 # =============================================================================
@@ -488,10 +726,20 @@ show_help() {
     echo "  postback [payload]      Test button postback"
     echo "  quick-reply             Test quick reply"
     echo ""
+    echo -e "${YELLOW}Lao E-commerce Patterns:${NC}"
+    echo "  lao-simple              Test P100=2 pattern"
+    echo "  lao-color               Test S67/ດຳ pattern"
+    echo "  lao-multi               Test S67/ດຳ2 ນ້ຳຕານ1 pattern"
+    echo "  lao-code                Test N44 (code only) pattern"
+    echo "  lao-variation           Test X10 ຂາວ 3ອັນ pattern"
+    echo "  lao-all                 Test all Lao patterns"
+    echo "  multi-users             Test 5 different users ordering"
+    echo ""
     echo -e "${YELLOW}Scenarios:${NC}"
     echo "  scenario:order          Full order flow via comments"
     echo "  scenario:messenger      Full order flow via Messenger"
     echo "  scenario:inquiry        Product inquiry flow"
+    echo "  scenario:lao            Realistic Lao e-commerce (8 users)"
     echo ""
     echo -e "${YELLOW}Other:${NC}"
     echo "  all                     Run all individual tests"
@@ -554,6 +802,32 @@ case "${1:-help}" in
         test_quick_reply
         ;;
     
+    # Lao E-commerce patterns
+    lao-simple)
+        test_lao_simple
+        ;;
+    lao-color)
+        test_lao_color
+        ;;
+    lao-multi)
+        test_lao_multi
+        ;;
+    lao-code)
+        test_lao_code_only
+        ;;
+    lao-variation)
+        test_lao_variation
+        ;;
+    lao-all)
+        test_lao_all
+        ;;
+    multi-users)
+        test_multi_users
+        ;;
+    thai-lao)
+        test_thai_lao
+        ;;
+    
     # Scenarios
     scenario:order)
         scenario_order_comment
@@ -563,6 +837,9 @@ case "${1:-help}" in
         ;;
     scenario:inquiry)
         scenario_inquiry
+        ;;
+    scenario:lao)
+        scenario_lao_ecommerce
         ;;
     
     # Other

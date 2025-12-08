@@ -1,3 +1,16 @@
+# Test single Lao pattern
+./test_webhooks/test_webhook.sh lao-simple
+
+# Test all Lao patterns (8 different users)
+./test_webhooks/test_webhook.sh lao-all
+
+# Test 5 users ordering (creates 5 separate chats)
+./test_webhooks/test_webhook.sh multi-users
+
+# Full Lao e-commerce scenario (8 users)
+./test_webhooks/test_webhook.sh scenario:lao
+
+
 # Facebook Webhook Local Testing Tool
 
 A comprehensive testing toolkit for simulating Facebook webhook events during local development.
@@ -5,6 +18,13 @@ A comprehensive testing toolkit for simulating Facebook webhook events during lo
 ## 🎯 Purpose
 
 This tool allows you to test your webhook handler without relying on Facebook's test dashboard, which can be unreliable. It simulates all webhook event types that match Facebook Graph API v18.0 format.
+
+## ✨ Features
+
+- **Realistic Lao E-commerce Patterns**: P100=2, S67/ດຳ, etc.
+- **Multi-user Testing**: 8 pre-configured Lao customer names
+- **Complete Webhook Simulation**: Comments, Messages, Postbacks
+- **Scenario Testing**: Order flows, inquiries, busy page simulation
 
 ## 📁 Directory Structure
 
@@ -88,6 +108,19 @@ test_webhooks/
 | `scenario:order` | Complete order flow via comments |
 | `scenario:messenger` | Complete order flow via Messenger |
 | `scenario:inquiry` | Product inquiry conversation |
+| `scenario:lao` | Realistic Lao e-commerce (8 different users) |
+
+### Lao E-commerce Patterns
+
+| Command | Description | Example |
+|---------|-------------|---------|
+| `lao-simple` | Code=Quantity pattern | P100=2 |
+| `lao-color` | Code/Color pattern | S67/ດຳ |
+| `lao-multi` | Multi-item pattern | S67/ດຳ2 ນ້ຳຕານ1 |
+| `lao-code` | Code only (qty=1) | N44 |
+| `lao-variation` | Code Color Qty | X10 ຂາວ 3ອັນ |
+| `lao-all` | Test all patterns | - |
+| `multi-users` | 5 different users | - |
 
 ### Other
 

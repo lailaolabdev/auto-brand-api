@@ -46,11 +46,21 @@ func (s *ConversationAIService) AnalyzeMessage(ctx context.Context, req *Message
 		return nil, fmt.Errorf("no response from AI")
 	}
 
-	responseText := fmt.Sprintf("%v", resp.Candidates[0].Content.Parts[0])
+	// Extract text from the response part correctly
+	var responseText string
+	if textPart, ok := resp.Candidates[0].Content.Parts[0].(genai.Text); ok {
+		responseText = string(textPart)
+	} else {
+		// Fallback to string conversion
+		responseText = fmt.Sprintf("%v", resp.Candidates[0].Content.Parts[0])
+	}
+
+	// Clean up any markdown code blocks that AI might have added
+	responseText = cleanJSONResponse(responseText)
 
 	var result MessageAnalysisResult
 	if err := json.Unmarshal([]byte(responseText), &result); err != nil {
-		log.Printf("⚠️ [CONV_AI] Failed to parse AI response: %s", responseText)
+		log.Printf("⚠️ [CONV_AI] Failed to parse AI response: %s (error: %v)", truncateString(responseText, 200), err)
 		// Return default result on parse failure
 		result = MessageAnalysisResult{
 			Intent:           models.IntentUnknown,
@@ -87,11 +97,21 @@ func (s *ConversationAIService) GenerateResponse(ctx context.Context, req *Respo
 		return nil, fmt.Errorf("no response from AI")
 	}
 
-	responseText := fmt.Sprintf("%v", resp.Candidates[0].Content.Parts[0])
+	// Extract text from the response part correctly
+	var responseText string
+	if textPart, ok := resp.Candidates[0].Content.Parts[0].(genai.Text); ok {
+		responseText = string(textPart)
+	} else {
+		// Fallback to string conversion
+		responseText = fmt.Sprintf("%v", resp.Candidates[0].Content.Parts[0])
+	}
+
+	// Clean up any markdown code blocks that AI might have added
+	responseText = cleanJSONResponse(responseText)
 
 	var result GeneratedResponse
 	if err := json.Unmarshal([]byte(responseText), &result); err != nil {
-		log.Printf("⚠️ [CONV_AI] Failed to parse AI response, using raw text")
+		log.Printf("⚠️ [CONV_AI] Failed to parse AI response, using raw text (error: %v)", err)
 		result = GeneratedResponse{
 			Message:  cleanAIResponse(responseText),
 			Language: req.PreferredLanguage,
@@ -368,4 +388,26 @@ func cleanAIResponse(s string) string {
 	s = strings.TrimPrefix(s, "```")
 	s = strings.TrimSuffix(s, "```")
 	return strings.TrimSpace(s)
+}
+
+// cleanJSONResponse cleans AI response text to extract valid JSON
+func cleanJSONResponse(s string) string {
+	s = strings.TrimSpace(s)
+
+	// Remove markdown code blocks
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```JSON")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	s = strings.TrimSpace(s)
+
+	// Find JSON object boundaries
+	start := strings.Index(s, "{")
+	end := strings.LastIndex(s, "}")
+
+	if start != -1 && end != -1 && end > start {
+		s = s[start : end+1]
+	}
+
+	return s
 }

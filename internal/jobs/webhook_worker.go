@@ -211,6 +211,7 @@ func (w *WebhookWorker) handleFacebookMessage(ctx context.Context, payload *serv
 		ctx,
 		payload.PageID,
 		payload.SenderID,
+		payload.CustomerName, // Pass customer name
 		payload.MessageText,
 		payload.MessageID,
 		"messenger",
@@ -228,6 +229,7 @@ func (w *WebhookWorker) handleFacebookComment(ctx context.Context, payload *serv
 		ctx,
 		payload.PageID,
 		payload.SenderID,
+		payload.CustomerName, // Pass customer name
 		payload.MessageText,
 		payload.CommentID,
 		"facebook",
@@ -246,7 +248,7 @@ func (w *WebhookWorker) handleFacebookPostback(ctx context.Context, payload *ser
 	// Handle special postbacks
 	switch payload.PostbackPayload {
 	case "GET_STARTED":
-		message = "เริ่มต้น"
+		message = "เริ່มต้น"
 	case "ORDER_NOW":
 		message = "ต้องการสั่งซื้อ"
 	case "CHECK_PRICE":
@@ -263,6 +265,7 @@ func (w *WebhookWorker) handleFacebookPostback(ctx context.Context, payload *ser
 		ctx,
 		payload.PageID,
 		payload.SenderID,
+		payload.CustomerName, // Pass customer name
 		message,
 		"",
 		"messenger",
@@ -275,6 +278,7 @@ func (w *WebhookWorker) handleIncomingMessage(
 	ctx context.Context,
 	pageID string,
 	senderID string,
+	customerName string, // Customer name from webhook
 	message string,
 	messageID string,
 	platform string,
@@ -300,24 +304,26 @@ func (w *WebhookWorker) handleIncomingMessage(
 	var products []models.Product
 	db.Where("brand_id = ? AND status = ?", brand.ID, models.ProductStatusActive).Limit(50).Find(&products)
 
-	// Find or create conversation
-	conv, err := w.findOrCreateConversation(ctx, &brand, senderID, platform, postID)
+	// Find or create conversation (with customer name)
+	conv, err := w.findOrCreateConversation(ctx, &brand, senderID, customerName, platform, postID)
 	if err != nil {
 		return err
 	}
 
 	// ========== BROADCAST TO WEBSOCKET (Real-time update) ==========
-	customerName := "Customer"
-	if conv.CustomerName != nil {
-		customerName = *conv.CustomerName
+	displayName := "Customer"
+	if conv.CustomerName != nil && *conv.CustomerName != "" {
+		displayName = *conv.CustomerName
+	} else if customerName != "" {
+		displayName = customerName
 	}
 
 	if postID != nil {
 		// This is a comment
-		w.wsHub.SendNewComment(brand.ID, *postID, customerName, message, platform)
+		w.wsHub.SendNewComment(brand.ID, *postID, displayName, message, platform)
 	} else {
 		// This is a chat message
-		w.wsHub.SendNewMessage(brand.ID, conv.ID.String(), customerName, message, platform)
+		w.wsHub.SendNewMessage(brand.ID, conv.ID.String(), displayName, message, platform)
 	}
 
 	// ========== SEND PUSH NOTIFICATION (if enabled) ==========
@@ -754,6 +760,7 @@ func (w *WebhookWorker) findOrCreateConversation(
 	ctx context.Context,
 	brand *models.BrandProfile,
 	customerID string,
+	customerName string, // Customer name from webhook
 	platform string,
 	postID *string,
 ) (*models.Conversation, error) {
@@ -771,23 +778,36 @@ func (w *WebhookWorker) findOrCreateConversation(
 
 	err := query.Order("created_at DESC").First(&conv).Error
 	if err == nil {
+		// Update customer name if it was empty and we now have it
+		if (conv.CustomerName == nil || *conv.CustomerName == "") && customerName != "" {
+			conv.CustomerName = &customerName
+			db.Model(&conv).Update("customer_name", customerName)
+			log.Printf("✅ [WORKER] Updated customer name for conversation %s: %s", conv.ID, customerName)
+		}
 		return &conv, nil
 	}
 
-	// Create new conversation
+	// Create new conversation with customer name
 	conv = models.Conversation{
 		BrandID:            brand.ID,
 		UserID:             brand.UserID,
 		Platform:           models.ConversationPlatform(platform),
 		CustomerPlatformID: customerID,
+		CustomerName:       &customerName, // Set customer name!
 		PostID:             postID,
 		State:              models.StateNew,
+	}
+
+	// Only set customer name if it's not empty
+	if customerName == "" {
+		conv.CustomerName = nil
 	}
 
 	if err := db.Create(&conv).Error; err != nil {
 		return nil, err
 	}
 
+	log.Printf("✅ [WORKER] Created new conversation %s for customer: %s", conv.ID, customerName)
 	return &conv, nil
 }
 

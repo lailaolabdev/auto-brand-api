@@ -1,0 +1,26 @@
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "{{PAGE_ID}}",
+      "time": {{TIMESTAMP}},
+      "changes": [
+        {
+          "field": "feed",
+          "value": {
+            "from": {
+              "id": "{{USER_ID}}",
+              "name": "{{USER_NAME}}"
+            },
+            "item": "reaction",
+            "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+            "verb": "add",
+            "reaction_type": "like",
+            "created_time": {{TIMESTAMP}}
+          }
+        }
+      ]
+    }
+  ]
+}
+

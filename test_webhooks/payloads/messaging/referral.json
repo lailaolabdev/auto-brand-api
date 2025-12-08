@@ -1,0 +1,26 @@
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "{{PAGE_ID}}",
+      "time": {{TIMESTAMP}},
+      "messaging": [
+        {
+          "sender": {
+            "id": "{{USER_PSID}}"
+          },
+          "recipient": {
+            "id": "{{PAGE_ID}}"
+          },
+          "timestamp": {{TIMESTAMP_MS}},
+          "referral": {
+            "ref": "product_123",
+            "source": "SHORTLINK",
+            "type": "OPEN_THREAD"
+          }
+        }
+      ]
+    }
+  ]
+}
+

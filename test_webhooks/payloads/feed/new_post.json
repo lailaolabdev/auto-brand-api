@@ -1,0 +1,27 @@
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "{{PAGE_ID}}",
+      "time": {{TIMESTAMP}},
+      "changes": [
+        {
+          "field": "feed",
+          "value": {
+            "from": {
+              "id": "{{PAGE_ID}}",
+              "name": "{{PAGE_NAME}}"
+            },
+            "item": "status",
+            "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+            "verb": "add",
+            "published": 1,
+            "created_time": {{TIMESTAMP}},
+            "message": "Check out our new products! 🎉 Special discount today only!"
+          }
+        }
+      ]
+    }
+  ]
+}
+

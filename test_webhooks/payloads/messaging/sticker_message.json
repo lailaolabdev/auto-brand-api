@@ -1,0 +1,34 @@
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "{{PAGE_ID}}",
+      "time": {{TIMESTAMP}},
+      "messaging": [
+        {
+          "sender": {
+            "id": "{{USER_PSID}}"
+          },
+          "recipient": {
+            "id": "{{PAGE_ID}}"
+          },
+          "timestamp": {{TIMESTAMP_MS}},
+          "message": {
+            "mid": "m_{{MESSAGE_ID}}",
+            "sticker_id": 369239263222822,
+            "attachments": [
+              {
+                "type": "image",
+                "payload": {
+                  "url": "https://scontent.xx.fbcdn.net/sticker.png",
+                  "sticker_id": 369239263222822
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
+

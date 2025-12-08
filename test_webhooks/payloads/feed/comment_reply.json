@@ -1,0 +1,28 @@
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "{{PAGE_ID}}",
+      "time": {{TIMESTAMP}},
+      "changes": [
+        {
+          "field": "feed",
+          "value": {
+            "from": {
+              "id": "{{USER_ID}}",
+              "name": "{{USER_NAME}}"
+            },
+            "item": "comment",
+            "comment_id": "{{PAGE_ID}}_{{REPLY_COMMENT_ID}}",
+            "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+            "parent_id": "{{PAGE_ID}}_{{PARENT_COMMENT_ID}}",
+            "verb": "add",
+            "message": "{{MESSAGE}}",
+            "created_time": {{TIMESTAMP}}
+          }
+        }
+      ]
+    }
+  ]
+}
+

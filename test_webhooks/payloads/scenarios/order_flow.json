@@ -1,0 +1,79 @@
+{
+  "name": "Order Flow via Comment",
+  "description": "Simulates a customer ordering products via Facebook comment",
+  "steps": [
+    {
+      "delay_ms": 0,
+      "description": "Customer comments asking about product",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "changes": [{
+            "field": "feed",
+            "value": {
+              "from": {"id": "{{USER_ID}}", "name": "{{USER_NAME}}"},
+              "item": "comment",
+              "comment_id": "{{PAGE_ID}}_{{COMMENT_ID_1}}",
+              "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "parent_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "verb": "add",
+              "message": "How much is this product? Is it still available?",
+              "created_time": {{TIMESTAMP}}
+            }
+          }]
+        }]
+      }
+    },
+    {
+      "delay_ms": 3000,
+      "description": "Customer replies with order intent",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "changes": [{
+            "field": "feed",
+            "value": {
+              "from": {"id": "{{USER_ID}}", "name": "{{USER_NAME}}"},
+              "item": "comment",
+              "comment_id": "{{PAGE_ID}}_{{COMMENT_ID_2}}",
+              "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "parent_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "verb": "add",
+              "message": "I want to order 2 pieces please! A001",
+              "created_time": {{TIMESTAMP}}
+            }
+          }]
+        }]
+      }
+    },
+    {
+      "delay_ms": 2000,
+      "description": "Customer provides shipping address",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "changes": [{
+            "field": "feed",
+            "value": {
+              "from": {"id": "{{USER_ID}}", "name": "{{USER_NAME}}"},
+              "item": "comment",
+              "comment_id": "{{PAGE_ID}}_{{COMMENT_ID_3}}",
+              "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "parent_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "verb": "add",
+              "message": "My address: 123 Main Street, Vientiane. Phone: 02012345678",
+              "created_time": {{TIMESTAMP}}
+            }
+          }]
+        }]
+      }
+    }
+  ]
+}
+

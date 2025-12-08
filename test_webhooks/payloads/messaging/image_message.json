@@ -1,0 +1,32 @@
+{
+  "object": "page",
+  "entry": [
+    {
+      "id": "{{PAGE_ID}}",
+      "time": {{TIMESTAMP}},
+      "messaging": [
+        {
+          "sender": {
+            "id": "{{USER_PSID}}"
+          },
+          "recipient": {
+            "id": "{{PAGE_ID}}"
+          },
+          "timestamp": {{TIMESTAMP_MS}},
+          "message": {
+            "mid": "m_{{MESSAGE_ID}}",
+            "attachments": [
+              {
+                "type": "image",
+                "payload": {
+                  "url": "https://example.com/image.jpg"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
+

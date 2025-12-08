@@ -1,0 +1,87 @@
+{
+  "name": "Order Flow via Messenger",
+  "description": "Simulates a customer ordering products via Facebook Messenger",
+  "steps": [
+    {
+      "delay_ms": 0,
+      "description": "Customer initiates conversation",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "messaging": [{
+            "sender": {"id": "{{USER_PSID}}"},
+            "recipient": {"id": "{{PAGE_ID}}"},
+            "timestamp": {{TIMESTAMP_MS}},
+            "message": {
+              "mid": "m_msg001",
+              "text": "Hi, I saw your post about the new product. Is it available?"
+            }
+          }]
+        }]
+      }
+    },
+    {
+      "delay_ms": 3000,
+      "description": "Customer asks about price",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "messaging": [{
+            "sender": {"id": "{{USER_PSID}}"},
+            "recipient": {"id": "{{PAGE_ID}}"},
+            "timestamp": {{TIMESTAMP_MS}},
+            "message": {
+              "mid": "m_msg002",
+              "text": "How much does it cost? Do you deliver to Vientiane?"
+            }
+          }]
+        }]
+      }
+    },
+    {
+      "delay_ms": 2000,
+      "description": "Customer confirms order",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "messaging": [{
+            "sender": {"id": "{{USER_PSID}}"},
+            "recipient": {"id": "{{PAGE_ID}}"},
+            "timestamp": {{TIMESTAMP_MS}},
+            "message": {
+              "mid": "m_msg003",
+              "text": "OK, I want to order 3 pieces of A001. My phone is 02099887766"
+            }
+          }]
+        }]
+      }
+    },
+    {
+      "delay_ms": 1500,
+      "description": "Customer sends location",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "messaging": [{
+            "sender": {"id": "{{USER_PSID}}"},
+            "recipient": {"id": "{{PAGE_ID}}"},
+            "timestamp": {{TIMESTAMP_MS}},
+            "message": {
+              "mid": "m_msg004",
+              "text": "Please deliver to: Ban Phontan, Saysettha District, Vientiane"
+            }
+          }]
+        }]
+      }
+    }
+  ]
+}
+

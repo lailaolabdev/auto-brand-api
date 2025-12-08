@@ -1,0 +1,79 @@
+{
+  "name": "Product Inquiry Flow",
+  "description": "Simulates a customer asking questions about products",
+  "steps": [
+    {
+      "delay_ms": 0,
+      "description": "Customer asks about product availability",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "changes": [{
+            "field": "feed",
+            "value": {
+              "from": {"id": "{{USER_ID}}", "name": "{{USER_NAME}}"},
+              "item": "comment",
+              "comment_id": "{{PAGE_ID}}_inq001",
+              "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "parent_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "verb": "add",
+              "message": "Is this product still in stock?",
+              "created_time": {{TIMESTAMP}}
+            }
+          }]
+        }]
+      }
+    },
+    {
+      "delay_ms": 2000,
+      "description": "Customer asks about colors",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "changes": [{
+            "field": "feed",
+            "value": {
+              "from": {"id": "{{USER_ID}}", "name": "{{USER_NAME}}"},
+              "item": "comment",
+              "comment_id": "{{PAGE_ID}}_inq002",
+              "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "parent_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "verb": "add",
+              "message": "What colors do you have? Do you have blue?",
+              "created_time": {{TIMESTAMP}}
+            }
+          }]
+        }]
+      }
+    },
+    {
+      "delay_ms": 2500,
+      "description": "Customer asks about shipping",
+      "payload": {
+        "object": "page",
+        "entry": [{
+          "id": "{{PAGE_ID}}",
+          "time": {{TIMESTAMP}},
+          "changes": [{
+            "field": "feed",
+            "value": {
+              "from": {"id": "{{USER_ID}}", "name": "{{USER_NAME}}"},
+              "item": "comment",
+              "comment_id": "{{PAGE_ID}}_inq003",
+              "post_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "parent_id": "{{PAGE_ID}}_{{POST_ID}}",
+              "verb": "add",
+              "message": "How much is shipping to Luang Prabang? How many days?",
+              "created_time": {{TIMESTAMP}}
+            }
+          }]
+        }]
+      }
+    }
+  ]
+}
+

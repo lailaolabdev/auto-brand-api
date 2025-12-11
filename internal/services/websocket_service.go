@@ -176,10 +176,30 @@ func (h *WebSocketHub) run() {
 func (h *WebSocketHub) registerClient(client *WebSocketClient) {
 	ctx := context.Background()
 
+	// 🔍 DIAGNOSTIC: Log registration details
+	log.Printf("🔗 [WS-REGISTER] ═══════════════════════════════════════════════════════")
+	log.Printf("🔗 [WS-REGISTER] New client connecting:")
+	log.Printf("   → Client ID: %s", client.ID)
+	log.Printf("   → User ID: %s", client.UserID)
+	log.Printf("   → Initial brand subscriptions: %d", len(client.BrandIDs))
+
+	// Log each brand subscription
+	for i, bid := range client.BrandIDs {
+		log.Printf("   → Brand[%d]: %s", i, bid)
+	}
+
+	if len(client.BrandIDs) == 0 {
+		log.Printf("⚠️ [WS-REGISTER] WARNING: Client has NO brand subscriptions!")
+		log.Printf("⚠️ [WS-REGISTER] Client must send 'subscribe' message to receive brand events!")
+	}
+
 	// Add to local connections
 	h.connMu.Lock()
 	h.localConns[client.ID] = client
+	totalClients := len(h.localConns)
 	h.connMu.Unlock()
+
+	log.Printf("✅ [WS-REGISTER] Added to local connections (total: %d)", totalClients)
 
 	// Add session to Redis
 	if h.redisStore != nil {
@@ -189,12 +209,13 @@ func (h *WebSocketHub) registerClient(client *WebSocketClient) {
 			BrandIDs: client.BrandIDs,
 		}
 		if err := h.redisStore.AddSession(ctx, session); err != nil {
-			log.Printf("⚠️ [WEBSOCKET] Failed to add session to Redis: %v", err)
+			log.Printf("🔴 [WS-REGISTER] Failed to add session to Redis: %v", err)
+		} else {
+			log.Printf("✅ [WS-REGISTER] Session added to Redis")
 		}
 	}
 
-	log.Printf("✅ [WEBSOCKET] Client registered: %s (user: %s, brands: %d)",
-		client.ID, client.UserID, len(client.BrandIDs))
+	log.Printf("🔗 [WS-REGISTER] ═══════════════════════════════════════════════════════")
 }
 
 // unregisterClient removes a client from the hub
@@ -275,34 +296,74 @@ func (h *WebSocketHub) BroadcastToBrand(brandID uuid.UUID, message *WebSocketMes
 	message.Timestamp = time.Now().UTC()
 	message.BrandID = brandID.String()
 
+	// 🔍 DIAGNOSTIC: Log broadcast attempt
+	log.Printf("📡 [WS-BROADCAST] ═══════════════════════════════════════════════════════")
+	log.Printf("📡 [WS-BROADCAST] Broadcasting %s to brand %s", message.Type, brandID)
+
 	msgBytes, err := json.Marshal(message)
 	if err != nil {
-		log.Printf("🔴 [WEBSOCKET] Failed to marshal message: %v", err)
+		log.Printf("🔴 [WS-BROADCAST] Failed to marshal message: %v", err)
 		return
 	}
 
 	if h.redisStore != nil {
 		// Use Redis for cross-server broadcasting
+		log.Printf("📡 [WS-BROADCAST] Using Redis Pub/Sub for cross-server delivery")
 		ctx := context.Background()
 		if err := h.redisStore.BroadcastToBrand(ctx, brandID, msgBytes); err != nil {
-			log.Printf("⚠️ [WEBSOCKET] Redis broadcast to brand failed: %v", err)
+			log.Printf("🔴 [WS-BROADCAST] Redis broadcast failed: %v", err)
+		} else {
+			log.Printf("✅ [WS-BROADCAST] Published to Redis channel for brand %s", brandID)
 		}
 	} else {
 		// Fallback: deliver to local clients only (not recommended for production)
-		h.connMu.RLock()
-		for _, client := range h.localConns {
-			for _, bid := range client.BrandIDs {
-				if bid == brandID {
-					select {
-					case client.Send <- msgBytes:
-					default:
-					}
-					break
+		log.Printf("⚠️ [WS-BROADCAST] Redis not available, using local-only delivery")
+	}
+
+	// 🔍 DIAGNOSTIC: Always log local delivery stats
+	h.connMu.RLock()
+	totalClients := len(h.localConns)
+	sentCount := 0
+	subscribedClients := []string{}
+
+	for clientID, client := range h.localConns {
+		clientSubscribed := false
+		for _, bid := range client.BrandIDs {
+			if bid == brandID {
+				clientSubscribed = true
+				subscribedClients = append(subscribedClients, clientID[:8]+"...")
+
+				// Send to local client (even if Redis is enabled, for this server's clients)
+				select {
+				case client.Send <- msgBytes:
+					sentCount++
+					log.Printf("✅ [WS-BROADCAST] Sent to client %s (user: %s)", clientID[:8]+"...", client.UserID)
+				default:
+					log.Printf("⚠️ [WS-BROADCAST] Client %s buffer full, message dropped!", clientID[:8]+"...")
 				}
+				break
 			}
 		}
-		h.connMu.RUnlock()
+		if !clientSubscribed {
+			// Log why this client didn't receive the message
+			brandList := make([]string, len(client.BrandIDs))
+			for i, b := range client.BrandIDs {
+				brandList[i] = b.String()[:8] + "..."
+			}
+			log.Printf("ℹ️ [WS-BROADCAST] Client %s NOT subscribed (subscribed to: %v)", clientID[:8]+"...", brandList)
+		}
 	}
+	h.connMu.RUnlock()
+
+	// Summary
+	log.Printf("📊 [WS-BROADCAST] Summary: %d/%d local clients received message", sentCount, totalClients)
+	if sentCount == 0 && totalClients > 0 {
+		log.Printf("⚠️ [WS-BROADCAST] WARNING: No clients subscribed to brand %s!", brandID)
+	}
+	if totalClients == 0 {
+		log.Printf("⚠️ [WS-BROADCAST] WARNING: No clients connected at all!")
+	}
+	log.Printf("📡 [WS-BROADCAST] ═══════════════════════════════════════════════════════")
 }
 
 // BroadcastToAll sends a message to all connected clients
@@ -364,6 +425,15 @@ type NewCommentData struct {
 // SendNewMessage broadcasts a new chat message to brand subscribers
 // ENHANCED: Now includes message_id and platform_message_id for frontend sync
 func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, data *NewMessageData) {
+	// 🔍 DIAGNOSTIC: Log new message broadcast
+	log.Printf("💬 [WS-NEW_MESSAGE] Sending new_message event:")
+	log.Printf("   → Brand: %s", brandID)
+	log.Printf("   → Conversation: %s", data.ConversationID)
+	log.Printf("   → Message ID: %s", data.MessageID)
+	log.Printf("   → Customer: %s", data.CustomerName)
+	log.Printf("   → Platform: %s", data.Platform)
+	log.Printf("   → Content: %.50s...", data.Message)
+
 	h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewMessage,
 		Data: map[string]interface{}{
@@ -382,6 +452,16 @@ func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, data *NewMessageData) {
 // SendNewComment broadcasts a new comment to brand subscribers
 // ENHANCED: Now includes conversation_id, message_id, and uses "message" field (matching FB)
 func (h *WebSocketHub) SendNewComment(brandID uuid.UUID, data *NewCommentData) {
+	// 🔍 DIAGNOSTIC: Log new comment broadcast
+	log.Printf("💬 [WS-NEW_COMMENT] Sending new_comment event:")
+	log.Printf("   → Brand: %s", brandID)
+	log.Printf("   → Conversation: %s", data.ConversationID)
+	log.Printf("   → Message ID: %s", data.MessageID)
+	log.Printf("   → Post ID: %s", data.PostID)
+	log.Printf("   → Customer: %s", data.CustomerName)
+	log.Printf("   → Platform: %s", data.Platform)
+	log.Printf("   → Content: %.50s...", data.Message)
+
 	h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewComment,
 		Data: map[string]interface{}{
@@ -491,19 +571,67 @@ func (h *WebSocketHub) SendAIResponse(brandID uuid.UUID, conversationID, message
 
 // UpdateClientBrands updates which brands a client is subscribed to
 func (h *WebSocketHub) UpdateClientBrands(clientID string, brandIDs []uuid.UUID) error {
+	// 🔍 DIAGNOSTIC: Log subscription update
+	brandList := make([]string, len(brandIDs))
+	for i, b := range brandIDs {
+		brandList[i] = b.String()
+	}
+	log.Printf("🔔 [WS-SUBSCRIBE] ═══════════════════════════════════════════════════════")
+	log.Printf("🔔 [WS-SUBSCRIBE] Updating subscriptions for client %s", clientID[:8]+"...")
+	log.Printf("🔔 [WS-SUBSCRIBE] New brand subscriptions: %v", brandList)
+
 	// Update local connection
 	h.connMu.Lock()
 	if client, exists := h.localConns[clientID]; exists {
+		oldBrands := make([]string, len(client.BrandIDs))
+		for i, b := range client.BrandIDs {
+			oldBrands[i] = b.String()
+		}
+		log.Printf("🔔 [WS-SUBSCRIBE] Previous subscriptions: %v", oldBrands)
 		client.BrandIDs = brandIDs
+		log.Printf("✅ [WS-SUBSCRIBE] Local connection updated successfully")
+	} else {
+		log.Printf("⚠️ [WS-SUBSCRIBE] Client %s not found in local connections!", clientID[:8]+"...")
 	}
 	h.connMu.Unlock()
 
 	// Update Redis
 	if h.redisStore != nil {
 		ctx := context.Background()
-		return h.redisStore.UpdateBrandSubscriptions(ctx, clientID, brandIDs)
+		err := h.redisStore.UpdateBrandSubscriptions(ctx, clientID, brandIDs)
+		if err != nil {
+			log.Printf("🔴 [WS-SUBSCRIBE] Redis update failed: %v", err)
+		} else {
+			log.Printf("✅ [WS-SUBSCRIBE] Redis subscription updated")
+		}
+		log.Printf("🔔 [WS-SUBSCRIBE] ═══════════════════════════════════════════════════════")
+		return err
 	}
+	log.Printf("🔔 [WS-SUBSCRIBE] ═══════════════════════════════════════════════════════")
 	return nil
+}
+
+// DebugListAllClients prints all connected clients and their subscriptions (for debugging)
+func (h *WebSocketHub) DebugListAllClients() {
+	h.connMu.RLock()
+	defer h.connMu.RUnlock()
+
+	log.Printf("🔍 [WS-DEBUG] ═══════════════════════════════════════════════════════")
+	log.Printf("🔍 [WS-DEBUG] Total connected clients: %d", len(h.localConns))
+
+	for clientID, client := range h.localConns {
+		brandList := make([]string, len(client.BrandIDs))
+		for i, b := range client.BrandIDs {
+			brandList[i] = b.String()[:8] + "..."
+		}
+		log.Printf("🔍 [WS-DEBUG] Client %s (user: %s) → Brands: %v",
+			clientID[:8]+"...", client.UserID, brandList)
+	}
+
+	if len(h.localConns) == 0 {
+		log.Printf("🔍 [WS-DEBUG] No clients connected!")
+	}
+	log.Printf("🔍 [WS-DEBUG] ═══════════════════════════════════════════════════════")
 }
 
 // ===================================

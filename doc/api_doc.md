@@ -6917,7 +6917,30 @@ Authorization: Bearer <token>
   "type": "connected",
   "message": "WebSocket connected successfully",
   "user_id": "user-uuid",
-  "brands": 3
+  "brands": 3,
+  "sync_required": true,
+  "conversations_to_sync": ["conv-uuid-1", "conv-uuid-2"]
+}
+```
+
+**Sync Fields (v2.20.0+):**
+| Field | Type | Description |
+|-------|------|-------------|
+| `sync_required` | boolean | `true` if user missed messages while offline |
+| `conversations_to_sync` | string[] | List of conversation IDs that have new data |
+
+**Frontend Action:**
+If `sync_required` is `true`, call `GET /conversations/:id/messages?after={lastTimestamp}` for each conversation in `conversations_to_sync` to fetch missed messages. Use client-side deduplication by `message_id` to prevent duplicates.
+
+**Success (No Sync Needed):**
+```json
+{
+  "type": "connected",
+  "message": "WebSocket connected successfully",
+  "user_id": "user-uuid",
+  "brands": 3,
+  "sync_required": false,
+  "conversations_to_sync": []
 }
 ```
 

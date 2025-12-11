@@ -138,12 +138,22 @@ func (h *WebSocketHandler) Upgrade(c *websocket.Conn) {
 	// Register client with hub
 	h.hub.Register(client)
 
-	// Send welcome message
+	// Get any pending sync notifications for this user
+	conversationsToSync, err := h.hub.GetConversationsToSync(userID)
+	syncRequired := err == nil && len(conversationsToSync) > 0
+
+	if syncRequired {
+		log.Printf("📤 [WEBSOCKET] User %s has %d conversations to sync", userID, len(conversationsToSync))
+	}
+
+	// Send welcome message with sync info
 	c.WriteJSON(fiber.Map{
-		"type":    "connected",
-		"message": "WebSocket connected successfully",
-		"user_id": userID.String(),
-		"brands":  len(brandIDs),
+		"type":                  "connected",
+		"message":               "WebSocket connected successfully",
+		"user_id":               userID.String(),
+		"brands":                len(brandIDs),
+		"sync_required":         syncRequired,
+		"conversations_to_sync": conversationsToSync, // List of conversation IDs that have new data
 	})
 
 	// Start goroutines for reading and writing

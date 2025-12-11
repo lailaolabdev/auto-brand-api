@@ -337,6 +337,7 @@ func (w *WebhookWorker) handleIncomingMessage(
 
 	// ========== BROADCAST TO WEBSOCKET IMMEDIATELY (Real-time update) ==========
 	// Frontend receives message instantly with all IDs for proper sync
+	// Also queues sync notification for offline users (UserID is used for sync queue)
 	if postID != nil {
 		// This is a comment
 		w.wsHub.SendNewComment(brand.ID, &services.NewCommentData{
@@ -349,6 +350,7 @@ func (w *WebhookWorker) handleIncomingMessage(
 			CustomerAvatar:    avatarPtr,
 			Platform:          platform,
 			Sender:            "customer",
+			UserID:            brand.UserID, // For sync queue when user is offline
 		})
 	} else {
 		// This is a chat message
@@ -361,6 +363,7 @@ func (w *WebhookWorker) handleIncomingMessage(
 			CustomerAvatar:    avatarPtr,
 			Platform:          platform,
 			Sender:            "customer",
+			UserID:            brand.UserID, // For sync queue when user is offline
 		})
 	}
 

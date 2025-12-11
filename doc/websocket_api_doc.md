@@ -82,7 +82,42 @@ Sent immediately after successful WebSocket connection.
     "client_id": "abc123",
     "user_id": "uuid-string",
     "brands": ["brand-uuid-1", "brand-uuid-2"],
-    "message": "Connected successfully"
+    "message": "Connected successfully",
+    "sync_required": true,
+    "conversations_to_sync": ["conv-uuid-1", "conv-uuid-2"]
+  }
+}
+```
+
+**Sync Fields (v2.20.0+):**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `sync_required` | boolean | `true` if messages were missed while offline |
+| `conversations_to_sync` | string[] | Conversation IDs that have new data |
+
+**Frontend Action on Sync:**
+
+```dart
+void _handleConnected(Map<String, dynamic> data) {
+  final syncRequired = data['sync_required'] ?? false;
+  final conversationsToSync = data['conversations_to_sync'] ?? [];
+  
+  if (syncRequired && conversationsToSync.isNotEmpty) {
+    for (final convId in conversationsToSync) {
+      _syncConversation(convId);
+    }
+  }
+}
+
+Future<void> _syncConversation(String convId) async {
+  final messages = await api.get('/conversations/$convId/messages?after=$lastTimestamp');
+  for (final msg in messages['data']) {
+    // Deduplicate by message_id before adding to UI
+    if (!_seenMessageIds.contains(msg['id'])) {
+      _seenMessageIds.add(msg['id']);
+      _addMessageToUI(msg);
+    }
   }
 }
 ```

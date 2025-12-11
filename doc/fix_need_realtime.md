@@ -861,28 +861,28 @@ class WebSocketService with WidgetsBindingObserver {
 
 ### Phase 1: Critical Fixes (Do First)
 
-| Priority | Fix | Owner | Impact |
+| Priority | Fix | Owner | Status |
 |----------|-----|-------|--------|
-| 🔴 HIGH | **Message Deduplication** | Frontend | Prevents duplicate messages from any source |
-| 🔴 HIGH | Auto-reconnect with backoff | Frontend | Users can recover from disconnects |
-| 🔴 HIGH | Sync notification queue | Backend | Notify users of missed messages without duplicates |
-| 🔴 HIGH | Send sync hints on connect | Backend | Client knows what to fetch |
+| 🔴 HIGH | Sync notification queue | Backend | ✅ **DONE** |
+| 🔴 HIGH | Send sync hints on connect | Backend | ✅ **DONE** |
+| 🔴 HIGH | **Message Deduplication** | Frontend | ❌ TODO |
+| 🔴 HIGH | Auto-reconnect with backoff | Frontend | ❌ TODO |
 
 ### Phase 2: Reliability Improvements
 
-| Priority | Fix | Owner | Impact |
+| Priority | Fix | Owner | Status |
 |----------|-----|-------|--------|
-| 🟡 MED | Heartbeat monitoring | Frontend | Detect dead connections faster |
-| 🟡 MED | Messages since API | Backend | Fetch messages after timestamp |
-| 🟡 MED | Connection state UI | Frontend | Better user experience |
+| 🟡 MED | Messages since API | Backend | ✅ **EXISTS** (`?after=` param) |
+| 🟡 MED | Heartbeat monitoring | Frontend | ❌ TODO |
+| 🟡 MED | Connection state UI | Frontend | ❌ TODO |
 
 ### Phase 3: Polish
 
-| Priority | Fix | Owner | Impact |
+| Priority | Fix | Owner | Status |
 |----------|-----|-------|--------|
-| 🟢 LOW | App lifecycle handling | Frontend | Battery efficiency |
-| 🟢 LOW | Connection metrics | Backend | Monitoring/debugging |
-| 🟢 LOW | Prune old message IDs | Frontend | Memory management |
+| 🟢 LOW | App lifecycle handling | Frontend | ❌ TODO |
+| 🟢 LOW | Connection metrics | Backend | ✅ **EXISTS** (`/ws/stats`) |
+| 🟢 LOW | Prune old message IDs | Frontend | ❌ TODO |
 
 ---
 
@@ -996,16 +996,16 @@ Every `new_message` and `new_comment` event includes:
 
 ### Required Changes
 
-**Backend:**
-- Queue sync notifications (hints, not full messages)
-- Send pending sync hints on reconnect
-- Provide "messages since" REST API
+**Backend: ✅ IMPLEMENTED (v2.20.0)**
+- ✅ Queue sync notifications (hints, not full messages) - `redis_websocket.go`
+- ✅ Send pending sync hints on reconnect - `websocket_handler.go`
+- ✅ "messages since" REST API exists - `?after=` parameter
 
-**Frontend (CRITICAL):**
-- Implement `MessageDeduplicator` class (tracks received message IDs)
-- Auto-reconnect with exponential backoff
-- Fetch from REST API on reconnect
-- Deduplicate ALL incoming messages (WebSocket, API, sync)
+**Frontend (CRITICAL - TODO):**
+- ❌ Implement `MessageDeduplicator` class (tracks received message IDs)
+- ❌ Auto-reconnect with exponential backoff
+- ❌ Fetch from REST API on reconnect using `conversations_to_sync`
+- ❌ Deduplicate ALL incoming messages (WebSocket, API, sync)
 
 ### Industry Comparison
 

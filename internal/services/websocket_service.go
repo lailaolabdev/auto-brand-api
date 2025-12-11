@@ -292,7 +292,8 @@ func (h *WebSocketHub) BroadcastToUser(userID uuid.UUID, message *WebSocketMessa
 }
 
 // BroadcastToBrand sends a message to all clients subscribed to a brand
-func (h *WebSocketHub) BroadcastToBrand(brandID uuid.UUID, message *WebSocketMessage) {
+// Returns the number of local clients that received the message
+func (h *WebSocketHub) BroadcastToBrand(brandID uuid.UUID, message *WebSocketMessage) int {
 	message.Timestamp = time.Now().UTC()
 	message.BrandID = brandID.String()
 
@@ -303,7 +304,7 @@ func (h *WebSocketHub) BroadcastToBrand(brandID uuid.UUID, message *WebSocketMes
 	msgBytes, err := json.Marshal(message)
 	if err != nil {
 		log.Printf("🔴 [WS-BROADCAST] Failed to marshal message: %v", err)
-		return
+		return 0
 	}
 
 	if h.redisStore != nil {
@@ -364,6 +365,41 @@ func (h *WebSocketHub) BroadcastToBrand(brandID uuid.UUID, message *WebSocketMes
 		log.Printf("⚠️ [WS-BROADCAST] WARNING: No clients connected at all!")
 	}
 	log.Printf("📡 [WS-BROADCAST] ═══════════════════════════════════════════════════════")
+
+	return sentCount
+}
+
+// QueueSyncNotification queues a sync hint for an offline user
+// This is called when a broadcast doesn't reach any clients
+// The sync hint tells the client which conversations to fetch from REST API on reconnect
+func (h *WebSocketHub) QueueSyncNotification(userID uuid.UUID, msgType string, brandID, conversationID, messageID string) {
+	if h.redisStore == nil {
+		log.Printf("⚠️ [WS-SYNC] Cannot queue sync notification - Redis not available")
+		return
+	}
+
+	ctx := context.Background()
+	notification := &SyncNotification{
+		Type:           msgType,
+		BrandID:        brandID,
+		ConversationID: conversationID,
+		MessageID:      messageID,
+	}
+
+	if err := h.redisStore.QueueSyncNotification(ctx, userID, notification); err != nil {
+		log.Printf("🔴 [WS-SYNC] Failed to queue sync notification: %v", err)
+	}
+}
+
+// GetConversationsToSync retrieves pending sync hints for a user
+// This is called when a client connects to deliver any missed messages
+func (h *WebSocketHub) GetConversationsToSync(userID uuid.UUID) ([]string, error) {
+	if h.redisStore == nil {
+		return nil, nil
+	}
+
+	ctx := context.Background()
+	return h.redisStore.GetConversationsToSync(ctx, userID)
 }
 
 // BroadcastToAll sends a message to all connected clients
@@ -399,31 +435,34 @@ func (h *WebSocketHub) BroadcastToAll(message *WebSocketMessage) {
 
 // NewMessageData contains all data for a new message broadcast
 type NewMessageData struct {
-	ConversationID    string  `json:"conversation_id"`
-	MessageID         string  `json:"message_id"`                    // Our UUID
-	PlatformMessageID string  `json:"platform_message_id,omitempty"` // Facebook's mid or comment_id
-	Message           string  `json:"message"`
-	CustomerName      string  `json:"customer_name"`
-	CustomerAvatar    *string `json:"customer_avatar,omitempty"`
-	Platform          string  `json:"platform"`
-	Sender            string  `json:"sender"` // "customer", "ai", "human"
+	ConversationID    string    `json:"conversation_id"`
+	MessageID         string    `json:"message_id"`                    // Our UUID
+	PlatformMessageID string    `json:"platform_message_id,omitempty"` // Facebook's mid or comment_id
+	Message           string    `json:"message"`
+	CustomerName      string    `json:"customer_name"`
+	CustomerAvatar    *string   `json:"customer_avatar,omitempty"`
+	Platform          string    `json:"platform"`
+	Sender            string    `json:"sender"` // "customer", "ai", "human"
+	UserID            uuid.UUID `json:"-"`      // Brand owner's user ID (for sync queue, not sent to client)
 }
 
 // NewCommentData contains all data for a new comment broadcast
 type NewCommentData struct {
-	ConversationID    string  `json:"conversation_id"`
-	MessageID         string  `json:"message_id"`                    // Our UUID
-	PlatformMessageID string  `json:"platform_message_id,omitempty"` // Facebook's comment_id
-	PostID            string  `json:"post_id"`
-	Message           string  `json:"message"` // Use "message" to match Facebook's naming
-	CustomerName      string  `json:"customer_name"`
-	CustomerAvatar    *string `json:"customer_avatar,omitempty"`
-	Platform          string  `json:"platform"`
-	Sender            string  `json:"sender"` // "customer", "ai", "human"
+	ConversationID    string    `json:"conversation_id"`
+	MessageID         string    `json:"message_id"`                    // Our UUID
+	PlatformMessageID string    `json:"platform_message_id,omitempty"` // Facebook's comment_id
+	PostID            string    `json:"post_id"`
+	Message           string    `json:"message"` // Use "message" to match Facebook's naming
+	CustomerName      string    `json:"customer_name"`
+	CustomerAvatar    *string   `json:"customer_avatar,omitempty"`
+	Platform          string    `json:"platform"`
+	Sender            string    `json:"sender"` // "customer", "ai", "human"
+	UserID            uuid.UUID `json:"-"`      // Brand owner's user ID (for sync queue, not sent to client)
 }
 
 // SendNewMessage broadcasts a new chat message to brand subscribers
 // ENHANCED: Now includes message_id and platform_message_id for frontend sync
+// Also queues sync notification for offline users
 func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, data *NewMessageData) {
 	// 🔍 DIAGNOSTIC: Log new message broadcast
 	log.Printf("💬 [WS-NEW_MESSAGE] Sending new_message event:")
@@ -434,7 +473,7 @@ func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, data *NewMessageData) {
 	log.Printf("   → Platform: %s", data.Platform)
 	log.Printf("   → Content: %.50s...", data.Message)
 
-	h.BroadcastToBrand(brandID, &WebSocketMessage{
+	sentCount := h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewMessage,
 		Data: map[string]interface{}{
 			"conversation_id":     data.ConversationID,
@@ -447,10 +486,17 @@ func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, data *NewMessageData) {
 			"sender":              data.Sender,
 		},
 	})
+
+	// Queue sync notification if no clients received the message
+	if sentCount == 0 && data.UserID != uuid.Nil {
+		log.Printf("📦 [WS-NEW_MESSAGE] No clients received message, queueing sync notification for user %s", data.UserID)
+		h.QueueSyncNotification(data.UserID, string(WSTypeNewMessage), brandID.String(), data.ConversationID, data.MessageID)
+	}
 }
 
 // SendNewComment broadcasts a new comment to brand subscribers
 // ENHANCED: Now includes conversation_id, message_id, and uses "message" field (matching FB)
+// Also queues sync notification for offline users
 func (h *WebSocketHub) SendNewComment(brandID uuid.UUID, data *NewCommentData) {
 	// 🔍 DIAGNOSTIC: Log new comment broadcast
 	log.Printf("💬 [WS-NEW_COMMENT] Sending new_comment event:")
@@ -462,7 +508,7 @@ func (h *WebSocketHub) SendNewComment(brandID uuid.UUID, data *NewCommentData) {
 	log.Printf("   → Platform: %s", data.Platform)
 	log.Printf("   → Content: %.50s...", data.Message)
 
-	h.BroadcastToBrand(brandID, &WebSocketMessage{
+	sentCount := h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewComment,
 		Data: map[string]interface{}{
 			"conversation_id":     data.ConversationID,
@@ -476,6 +522,12 @@ func (h *WebSocketHub) SendNewComment(brandID uuid.UUID, data *NewCommentData) {
 			"sender":              data.Sender,
 		},
 	})
+
+	// Queue sync notification if no clients received the message
+	if sentCount == 0 && data.UserID != uuid.Nil {
+		log.Printf("📦 [WS-NEW_COMMENT] No clients received comment, queueing sync notification for user %s", data.UserID)
+		h.QueueSyncNotification(data.UserID, string(WSTypeNewComment), brandID.String(), data.ConversationID, data.MessageID)
+	}
 }
 
 // SendNewOrder broadcasts a new order to brand subscribers

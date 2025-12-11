@@ -109,7 +109,22 @@ const (
 	// Message queue (Redis Streams for guaranteed delivery)
 	wsStreamOutgoing = "ws:stream:outgoing" // High-priority outgoing messages
 	wsStreamDLQ      = "ws:stream:dlq"      // Dead letter queue
+
+	// Sync notification queue (for offline users)
+	wsSyncQueuePrefix = "ws:sync:user:" // ws:sync:user:{userID} → List of sync notifications
+	wsSyncQueueTTL    = 24 * time.Hour  // Expire sync hints after 24 hours
+	wsSyncQueueMaxLen = 100             // Maximum sync notifications per user
 )
+
+// SyncNotification is a lightweight hint for offline users
+// NOTE: We store hints (not full messages) to avoid duplicates when client syncs via REST API
+type SyncNotification struct {
+	Type           string    `json:"type"`            // "new_message", "new_comment", "new_order"
+	BrandID        string    `json:"brand_id"`        // Which brand has new data
+	ConversationID string    `json:"conversation_id"` // Which conversation has new data (optional)
+	MessageID      string    `json:"message_id"`      // Reference ID for deduplication (optional)
+	Timestamp      time.Time `json:"timestamp"`       // When this notification was created
+}
 
 // NewRedisWSSessionStore creates a new Redis-backed session store
 func NewRedisWSSessionStore(client *redis.Client, config *RedisWSConfig) *RedisWSSessionStore {
@@ -799,6 +814,122 @@ func (s *RedisWSSessionStore) processQueuedMessage(msg redis.XMessage) {
 
 	// Deliver to local clients
 	s.deliverToLocalClients(&broadcast)
+}
+
+// =============================
+// Sync Notification Queue
+// =============================
+// Queues lightweight sync hints for offline users.
+// When a message is broadcast and no client receives it, we queue a sync hint
+// so the client knows which conversations to fetch from REST API on reconnect.
+// This avoids the duplicate message problem by not queuing full messages.
+
+// QueueSyncNotification stores a sync hint for an offline user
+// NOTE: We only store references (conversation_id), NOT full messages
+// This prevents duplicates when client fetches from REST API
+func (s *RedisWSSessionStore) QueueSyncNotification(ctx context.Context, userID uuid.UUID, notification *SyncNotification) error {
+	if notification.Timestamp.IsZero() {
+		notification.Timestamp = time.Now().UTC()
+	}
+
+	data, err := json.Marshal(notification)
+	if err != nil {
+		return fmt.Errorf("failed to marshal sync notification: %w", err)
+	}
+
+	key := wsSyncQueuePrefix + userID.String()
+
+	pipe := s.client.Pipeline()
+	// Add to the right (FIFO order)
+	pipe.RPush(ctx, key, data)
+	// Trim to max size (keep most recent)
+	pipe.LTrim(ctx, key, -wsSyncQueueMaxLen, -1)
+	// Set/refresh TTL
+	pipe.Expire(ctx, key, wsSyncQueueTTL)
+
+	_, err = pipe.Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to queue sync notification: %w", err)
+	}
+
+	log.Printf("📦 [REDIS-WS] Queued sync notification for user %s: type=%s, conv=%s",
+		userID, notification.Type, notification.ConversationID)
+	return nil
+}
+
+// GetPendingSyncNotifications retrieves and clears all pending sync hints for a user
+// Returns a deduplicated list of conversations that need syncing
+func (s *RedisWSSessionStore) GetPendingSyncNotifications(ctx context.Context, userID uuid.UUID) ([]SyncNotification, error) {
+	key := wsSyncQueuePrefix + userID.String()
+
+	// Get all pending notifications
+	data, err := s.client.LRange(ctx, key, 0, -1).Result()
+	if err != nil {
+		if err == redis.Nil {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("failed to get sync notifications: %w", err)
+	}
+
+	if len(data) == 0 {
+		return nil, nil
+	}
+
+	// Parse notifications
+	notifications := make([]SyncNotification, 0, len(data))
+	for _, d := range data {
+		var n SyncNotification
+		if err := json.Unmarshal([]byte(d), &n); err == nil {
+			notifications = append(notifications, n)
+		}
+	}
+
+	// Clear the queue after reading
+	if err := s.client.Del(ctx, key).Err(); err != nil {
+		log.Printf("⚠️ [REDIS-WS] Failed to clear sync queue for user %s: %v", userID, err)
+	}
+
+	log.Printf("📤 [REDIS-WS] Retrieved %d sync notifications for user %s", len(notifications), userID)
+	return notifications, nil
+}
+
+// GetConversationsToSync returns a deduplicated list of conversation IDs that need syncing
+// This is a convenience method that extracts unique conversation IDs from sync notifications
+func (s *RedisWSSessionStore) GetConversationsToSync(ctx context.Context, userID uuid.UUID) ([]string, error) {
+	notifications, err := s.GetPendingSyncNotifications(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Deduplicate conversation IDs
+	convMap := make(map[string]bool)
+	for _, n := range notifications {
+		if n.ConversationID != "" {
+			convMap[n.ConversationID] = true
+		}
+	}
+
+	// Convert to slice
+	conversations := make([]string, 0, len(convMap))
+	for convID := range convMap {
+		conversations = append(conversations, convID)
+	}
+
+	return conversations, nil
+}
+
+// HasPendingSyncNotifications checks if a user has any pending sync notifications
+// without retrieving or clearing them
+func (s *RedisWSSessionStore) HasPendingSyncNotifications(ctx context.Context, userID uuid.UUID) (bool, int64, error) {
+	key := wsSyncQueuePrefix + userID.String()
+	count, err := s.client.LLen(ctx, key).Result()
+	if err != nil {
+		if err == redis.Nil {
+			return false, 0, nil
+		}
+		return false, 0, err
+	}
+	return count > 0, count, nil
 }
 
 // =============================

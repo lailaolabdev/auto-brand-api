@@ -161,6 +161,15 @@ func (h *WebSocketHandler) Upgrade(c *websocket.Conn) {
 	h.readPump(client)
 }
 
+// safeWriteJSON safely writes JSON to the WebSocket with mutex protection
+func (h *WebSocketHandler) safeWriteJSON(client *services.WebSocketClient, data interface{}) error {
+	client.Mu.Lock()
+	defer client.Mu.Unlock()
+	
+	client.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return client.Conn.WriteJSON(data)
+}
+
 // readPump handles incoming messages from the client
 func (h *WebSocketHandler) readPump(client *services.WebSocketClient) {
 	defer func() {
@@ -202,20 +211,30 @@ func (h *WebSocketHandler) writePump(client *services.WebSocketClient) {
 		case message, ok := <-client.Send:
 			if !ok {
 				// Channel closed
+				client.Mu.Lock()
 				client.Conn.WriteMessage(websocket.CloseMessage, []byte{})
+				client.Mu.Unlock()
 				return
 			}
 
+			client.Mu.Lock()
 			client.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := client.Conn.WriteMessage(websocket.TextMessage, message); err != nil {
+			err := client.Conn.WriteMessage(websocket.TextMessage, message)
+			client.Mu.Unlock()
+			
+			if err != nil {
 				log.Printf("🔴 [WEBSOCKET] Write error: %v", err)
 				return
 			}
 
 		case <-ticker.C:
 			// Send ping
+			client.Mu.Lock()
 			client.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-			if err := client.Conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+			err := client.Conn.WriteMessage(websocket.PingMessage, nil)
+			client.Mu.Unlock()
+			
+			if err != nil {
 				return
 			}
 		}
@@ -237,7 +256,7 @@ func (h *WebSocketHandler) handleMessage(client *services.WebSocketClient, msg [
 
 	var clientMsg ClientMessage
 	if err := json.Unmarshal(msg, &clientMsg); err != nil {
-		client.Conn.WriteJSON(fiber.Map{
+		h.safeWriteJSON(client, fiber.Map{
 			"type":    "error",
 			"message": "Invalid message format",
 		})
@@ -264,7 +283,7 @@ func (h *WebSocketHandler) handleMessage(client *services.WebSocketClient, msg [
 		h.handleUnsubscribe(client, clientMsg.ConversationIDs)
 
 	default:
-		client.Conn.WriteJSON(fiber.Map{
+		h.safeWriteJSON(client, fiber.Map{
 			"type":    "error",
 			"message": "Unknown message type: " + clientMsg.Type,
 		})
@@ -273,7 +292,7 @@ func (h *WebSocketHandler) handleMessage(client *services.WebSocketClient, msg [
 
 // handlePing responds to client ping
 func (h *WebSocketHandler) handlePing(client *services.WebSocketClient) {
-	client.Conn.WriteJSON(fiber.Map{
+	h.safeWriteJSON(client, fiber.Map{
 		"type":        "pong",
 		"timestamp":   time.Now().UTC(),
 		"server_time": time.Now().UTC().Format(time.RFC3339),
@@ -283,7 +302,7 @@ func (h *WebSocketHandler) handlePing(client *services.WebSocketClient) {
 // handleMarkRead marks messages as read and updates conversation
 func (h *WebSocketHandler) handleMarkRead(client *services.WebSocketClient, msg ClientMessage) {
 	if msg.ConversationID == "" {
-		client.Conn.WriteJSON(fiber.Map{
+		h.safeWriteJSON(client, fiber.Map{
 			"type":    "error",
 			"message": "conversation_id is required",
 		})
@@ -292,7 +311,7 @@ func (h *WebSocketHandler) handleMarkRead(client *services.WebSocketClient, msg 
 
 	convID, err := uuid.Parse(msg.ConversationID)
 	if err != nil {
-		client.Conn.WriteJSON(fiber.Map{
+		h.safeWriteJSON(client, fiber.Map{
 			"type":    "error",
 			"message": "Invalid conversation_id",
 		})
@@ -304,7 +323,7 @@ func (h *WebSocketHandler) handleMarkRead(client *services.WebSocketClient, msg 
 	// Verify user owns this conversation's brand
 	var conv models.Conversation
 	if err := db.First(&conv, convID).Error; err != nil {
-		client.Conn.WriteJSON(fiber.Map{
+		h.safeWriteJSON(client, fiber.Map{
 			"type":    "error",
 			"message": "Conversation not found",
 		})
@@ -320,7 +339,7 @@ func (h *WebSocketHandler) handleMarkRead(client *services.WebSocketClient, msg 
 		}
 	}
 	if !hasAccess {
-		client.Conn.WriteJSON(fiber.Map{
+		h.safeWriteJSON(client, fiber.Map{
 			"type":    "error",
 			"message": "Access denied",
 		})
@@ -369,7 +388,7 @@ func (h *WebSocketHandler) handleMarkRead(client *services.WebSocketClient, msg 
 	})
 
 	// Send acknowledgment
-	client.Conn.WriteJSON(fiber.Map{
+	h.safeWriteJSON(client, fiber.Map{
 		"type":            "mark_read_ack",
 		"conversation_id": msg.ConversationID,
 		"marked_count":    markedCount,
@@ -416,7 +435,7 @@ func (h *WebSocketHandler) handleSubscribe(client *services.WebSocketClient, con
 	// For now, clients are auto-subscribed to all their brands
 	// This could be extended to filter specific conversations
 
-	client.Conn.WriteJSON(fiber.Map{
+	h.safeWriteJSON(client, fiber.Map{
 		"type":       "subscribe_ack",
 		"subscribed": conversationIDs,
 		"success":    true,
@@ -427,7 +446,7 @@ func (h *WebSocketHandler) handleSubscribe(client *services.WebSocketClient, con
 
 // handleUnsubscribe unsubscribes client from specific conversations
 func (h *WebSocketHandler) handleUnsubscribe(client *services.WebSocketClient, conversationIDs []string) {
-	client.Conn.WriteJSON(fiber.Map{
+	h.safeWriteJSON(client, fiber.Map{
 		"type":         "unsubscribe_ack",
 		"unsubscribed": conversationIDs,
 		"success":      true,

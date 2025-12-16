@@ -273,15 +273,14 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 			continue
 		}
 
-		// Check if page is already connected to another brand
+		// 🔥 MULTI-BRAND SUPPORT: Allow same page to connect to multiple brands
+		// Only check if THIS SPECIFIC brand already has this page connected (prevent duplicates)
 		var existingConn models.SocialConnection
-		result := db.Where("provider_account_id = ? AND platform = ? AND brand_id != ?",
+		result := db.Where("provider_account_id = ? AND platform = ? AND brand_id = ?",
 			page.ID, "facebook", brandUUID).First(&existingConn)
 		if result.Error == nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error":   fmt.Sprintf("Page '%s' is already connected to another brand", page.Name),
-				"page_id": page.ID,
-			})
+			log.Printf("ℹ️ [SOCIAL-PAGE] Page '%s' already connected to this brand, updating...", page.Name)
+			// Don't return error - we'll update the existing connection below
 		}
 
 		// Encrypt the page access token
@@ -368,12 +367,13 @@ func (h *SocialPageHandler) ConnectPages(c *fiber.Ctx) error {
 		if pageReq.ConnectInstagram && page.InstagramAccount != nil {
 			ig := page.InstagramAccount
 
-			// Check if Instagram is already connected to another brand
-			result = db.Where("provider_account_id = ? AND platform = ? AND brand_id != ?",
+			// 🔥 MULTI-BRAND SUPPORT: Allow same Instagram to connect to multiple brands
+			// Only check if THIS SPECIFIC brand already has this Instagram connected
+			result = db.Where("provider_account_id = ? AND platform = ? AND brand_id = ?",
 				ig.ID, "instagram", brandUUID).First(&existingConn)
 			if result.Error == nil {
-				log.Printf("⚠️ [SOCIAL-PAGE] Instagram @%s already connected to another brand", ig.Username)
-				continue
+				log.Printf("ℹ️ [SOCIAL-PAGE] Instagram @%s already connected to this brand, updating...", ig.Username)
+				// Don't skip - we'll update the existing connection below
 			}
 
 			// Create or update Instagram connection

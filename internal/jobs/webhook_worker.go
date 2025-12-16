@@ -315,6 +315,24 @@ func (w *WebhookWorker) handleIncomingMessage(
 		return err
 	}
 
+	// ========== IDEMPOTENCY CHECK (Prevent duplicate messages on retry) ==========
+	// Check if this message was already processed (by platform_message_id)
+	if platformMessageID != "" {
+		var existingMsg models.ConversationMessage
+		err := db.Where("platform_message_id = ? AND conversation_id = ?", platformMessageID, conv.ID).
+			First(&existingMsg).Error
+
+		if err == nil {
+			// Message already exists - this is a retry (likely due to AI failure)
+			log.Printf("⚠️ [WORKER] Message already processed (idempotency): platform_message_id=%s, conversation_id=%s",
+				platformMessageID, conv.ID)
+			log.Printf("   → Existing message_id: %s", existingMsg.ID)
+			log.Printf("   → Skipping duplicate processing (webhook marked as success)")
+			return nil // Don't process again - webhook is considered successful
+		}
+		// err != nil means not found, which is good - proceed with processing
+	}
+
 	// ========== PRE-GENERATE MESSAGE UUID (Option C - Fast + Robust) ==========
 	// Generate UUID BEFORE broadcasting so frontend gets consistent ID
 	preGeneratedMsgID := uuid.New()
@@ -335,9 +353,17 @@ func (w *WebhookWorker) handleIncomingMessage(
 		avatarPtr = &customerAvatar
 	}
 
+	// ========== PRE-CALCULATE CONVERSATION METADATA (for Hybrid approach) ==========
+	// Calculate what the counts WILL BE after this message
+	// This allows us to broadcast immediately with accurate metadata
+	newUnreadCount := conv.UnreadCount + 1
+	newMessageCount := conv.MessageCount + 1
+	newLastMessageAt := time.Now()
+
 	// ========== BROADCAST TO WEBSOCKET IMMEDIATELY (Real-time update) ==========
 	// Frontend receives message instantly with all IDs for proper sync
 	// Also queues sync notification for offline users (UserID is used for sync queue)
+	// ⭐ NOW INCLUDES CONVERSATION METADATA (Hybrid approach - Industry standard)
 	if postID != nil {
 		// This is a comment
 		w.wsHub.SendNewComment(brand.ID, &services.NewCommentData{
@@ -351,6 +377,11 @@ func (w *WebhookWorker) handleIncomingMessage(
 			Platform:          platform,
 			Sender:            "customer",
 			UserID:            brand.UserID, // For sync queue when user is offline
+
+			// ⭐ Conversation metadata (Hybrid approach)
+			ConversationUnreadCount:   newUnreadCount,
+			ConversationMessageCount:  newMessageCount,
+			ConversationLastMessageAt: newLastMessageAt,
 		})
 	} else {
 		// This is a chat message
@@ -364,6 +395,11 @@ func (w *WebhookWorker) handleIncomingMessage(
 			Platform:          platform,
 			Sender:            "customer",
 			UserID:            brand.UserID, // For sync queue when user is offline
+
+			// ⭐ Conversation metadata (Hybrid approach)
+			ConversationUnreadCount:   newUnreadCount,
+			ConversationMessageCount:  newMessageCount,
+			ConversationLastMessageAt: newLastMessageAt,
 		})
 	}
 
@@ -428,7 +464,9 @@ func (w *WebhookWorker) handleIncomingMessage(
 		}
 	}
 
+	// ========== AI ANALYSIS (non-blocking) ==========
 	// Analyze the message with AI (for intent detection and general responses)
+	// NOTE: AI failures here do NOT block webhook processing
 	if w.conversationAI != nil {
 		analysisResult, err := w.conversationAI.AnalyzeMessage(ctx, &services.MessageAnalysisRequest{
 			Message:        message,
@@ -441,6 +479,7 @@ func (w *WebhookWorker) handleIncomingMessage(
 
 		if err != nil {
 			log.Printf("⚠️ [WORKER] Message analysis failed: %v", err)
+			log.Printf("   → Continuing webhook processing without AI analysis")
 		} else {
 			customerMsg.DetectedIntent = &analysisResult.Intent
 			customerMsg.IntentConfidence = &analysisResult.IntentConfidence
@@ -490,7 +529,14 @@ func (w *WebhookWorker) handleIncomingMessage(
 	conv.MessageCount++
 	conv.LastMessageAt = &now
 	conv.LastCustomerMsg = &now
+	conv.UnreadCount++ // Increment unread count for brand owner
 	db.Save(conv)
+
+	log.Printf("📬 [WORKER] Incremented unread count for conversation %s (now: %d)", conv.ID, conv.UnreadCount)
+
+	// ========== BROADCAST UNREAD COUNT UPDATE (Option A - Aggregated) ==========
+	// Calculate total unread counts for the brand across all conversations
+	w.broadcastUnreadCountUpdate(ctx, &brand)
 
 	// Generate AI response
 	intent := models.IntentUnknown
@@ -545,13 +591,18 @@ func (w *WebhookWorker) handleIncomingMessage(
 		})
 
 		if err != nil {
-			log.Printf("🔴 [WORKER] Failed to generate response: %v", err)
-			return err
+			// ========== AI FAILURE DOES NOT BLOCK WEBHOOK ==========
+			// Log the error but DON'T return it - webhook was processed successfully
+			// The message is already saved, broadcast sent, and unread count updated
+			log.Printf("🔴 [WORKER] Failed to generate AI response: %v", err)
+			log.Printf("   → Webhook processing SUCCESSFUL (message saved)")
+			log.Printf("   → AI failure will NOT cause webhook retry")
+			return nil // Webhook processed successfully, even without AI response
 		}
 	}
 
 	if responseResult == nil {
-		log.Printf("⚠️ [WORKER] No response generated")
+		log.Printf("⚠️ [WORKER] No response generated (but webhook processed successfully)")
 		return nil
 	}
 
@@ -1070,6 +1121,77 @@ func (w *WebhookWorker) sendAutoOrderNotification(
 	if err := w.notificationQueue.Enqueue(ctx, notification.ID, brand.UserID); err != nil {
 		log.Printf("⚠️ [WORKER] Failed to enqueue auto-order notification: %v", err)
 	}
+}
+
+// broadcastUnreadCountUpdate calculates and broadcasts unread counts for a brand
+// This is called after incrementing unread count to keep all clients synchronized
+func (w *WebhookWorker) broadcastUnreadCountUpdate(ctx context.Context, brand *models.BrandProfile) {
+	if w.wsHub == nil {
+		return
+	}
+
+	db := database.GetDB()
+
+	// Calculate total unread messages across all conversations for this brand
+	var totalUnread int64
+	if err := db.Model(&models.ConversationMessage{}).
+		Joins("JOIN conversations ON conversations.id = conversation_messages.conversation_id").
+		Where("conversations.brand_id = ?", brand.ID).
+		Where("conversation_messages.sender = ?", models.SenderCustomer).
+		Where("conversation_messages.is_read = ?", false).
+		Count(&totalUnread).Error; err != nil {
+		log.Printf("🔴 [WORKER] Failed to count total unread messages: %v", err)
+		return
+	}
+
+	// Calculate number of conversations with unread messages
+	var conversationsWithUnread int64
+	if err := db.Model(&models.Conversation{}).
+		Where("brand_id = ?", brand.ID).
+		Where("unread_count > ?", 0).
+		Count(&conversationsWithUnread).Error; err != nil {
+		log.Printf("🔴 [WORKER] Failed to count conversations with unread: %v", err)
+		return
+	}
+
+	// Calculate unread counts by platform (facebook, instagram, etc.)
+	type PlatformCount struct {
+		Platform string
+		Count    int64
+	}
+	var platformCounts []PlatformCount
+	if err := db.Model(&models.ConversationMessage{}).
+		Select("conversations.platform as platform, count(*) as count").
+		Joins("JOIN conversations ON conversations.id = conversation_messages.conversation_id").
+		Where("conversations.brand_id = ?", brand.ID).
+		Where("conversation_messages.sender = ?", models.SenderCustomer).
+		Where("conversation_messages.is_read = ?", false).
+		Group("conversations.platform").
+		Scan(&platformCounts).Error; err != nil {
+		log.Printf("🔴 [WORKER] Failed to count unread by platform: %v", err)
+		return
+	}
+
+	// Convert to map for WebSocket broadcast
+	byPlatform := make(map[string]int)
+	for _, pc := range platformCounts {
+		byPlatform[pc.Platform] = int(pc.Count)
+	}
+
+	// Log the broadcast attempt
+	log.Printf("📊 [WORKER] Broadcasting unread count update:")
+	log.Printf("   → Brand: %s", brand.ID)
+	log.Printf("   → Total unread: %d", totalUnread)
+	log.Printf("   → Conversations with unread: %d", conversationsWithUnread)
+	log.Printf("   → By platform: %+v", byPlatform)
+
+	// Broadcast to all clients subscribed to this brand
+	w.wsHub.SendUnreadCountUpdate(
+		brand.ID,
+		int(totalUnread),
+		int(conversationsWithUnread),
+		byPlatform,
+	)
 }
 
 // GetStats returns worker statistics

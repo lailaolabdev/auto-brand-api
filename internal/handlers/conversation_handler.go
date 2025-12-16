@@ -55,6 +55,9 @@ func (h *ConversationHandler) ListConversations(c *fiber.Ctx) error {
 	// Build query with filters
 	query := db.Where("brand_id = ?", brandID)
 
+	log.Printf("🔍 [CONVERSATION_HANDLER] Querying conversations for brand: %s", brandID)
+	log.Printf("🔍 [CONVERSATION_HANDLER] User ID: %s", userID)
+
 	// Filter by state
 	if state := c.Query("state"); state != "" {
 		query = query.Where("state = ?", state)
@@ -111,6 +114,8 @@ func (h *ConversationHandler) ListConversations(c *fiber.Ctx) error {
 	var count int64
 	query.Model(&models.Conversation{}).Count(&count)
 
+	log.Printf("🔍 [CONVERSATION_HANDLER] Total conversations found: %d", count)
+
 	// Fetch conversations ordered by last message (most recent first)
 	var conversations []models.Conversation
 	if err := query.
@@ -121,6 +126,8 @@ func (h *ConversationHandler) ListConversations(c *fiber.Ctx) error {
 		log.Printf("🔴 [CONVERSATION_HANDLER] Failed to fetch conversations: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch conversations"})
 	}
+
+	log.Printf("🔍 [CONVERSATION_HANDLER] Retrieved %d conversations after pagination", len(conversations))
 
 	// Build response with latest message for each conversation
 	type ConversationWithLatestMessage struct {

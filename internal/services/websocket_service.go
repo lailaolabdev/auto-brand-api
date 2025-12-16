@@ -67,6 +67,7 @@ type WebSocketClient struct {
 	Conn     *websocket.Conn
 	Send     chan []byte
 	hub      *WebSocketHub
+	Mu       sync.Mutex // Protects concurrent writes to Conn (exported for handler access)
 }
 
 // ===================================
@@ -444,6 +445,11 @@ type NewMessageData struct {
 	Platform          string    `json:"platform"`
 	Sender            string    `json:"sender"` // "customer", "ai", "human"
 	UserID            uuid.UUID `json:"-"`      // Brand owner's user ID (for sync queue, not sent to client)
+
+	// ⭐ Conversation metadata (Hybrid approach - Industry standard)
+	ConversationUnreadCount   int       `json:"conversation_unread_count"`    // Current unread count for THIS conversation
+	ConversationMessageCount  int       `json:"conversation_message_count"`   // Total messages in THIS conversation
+	ConversationLastMessageAt time.Time `json:"conversation_last_message_at"` // Last message timestamp
 }
 
 // NewCommentData contains all data for a new comment broadcast
@@ -458,6 +464,11 @@ type NewCommentData struct {
 	Platform          string    `json:"platform"`
 	Sender            string    `json:"sender"` // "customer", "ai", "human"
 	UserID            uuid.UUID `json:"-"`      // Brand owner's user ID (for sync queue, not sent to client)
+
+	// ⭐ Conversation metadata (Hybrid approach - Industry standard)
+	ConversationUnreadCount   int       `json:"conversation_unread_count"`    // Current unread count for THIS conversation
+	ConversationMessageCount  int       `json:"conversation_message_count"`   // Total messages in THIS conversation
+	ConversationLastMessageAt time.Time `json:"conversation_last_message_at"` // Last message timestamp
 }
 
 // SendNewMessage broadcasts a new chat message to brand subscribers
@@ -472,18 +483,24 @@ func (h *WebSocketHub) SendNewMessage(brandID uuid.UUID, data *NewMessageData) {
 	log.Printf("   → Customer: %s", data.CustomerName)
 	log.Printf("   → Platform: %s", data.Platform)
 	log.Printf("   → Content: %.50s...", data.Message)
+	log.Printf("   → Conversation unread: %d", data.ConversationUnreadCount)
+	log.Printf("   → Conversation messages: %d", data.ConversationMessageCount)
+	log.Printf("   → Conversation updated: %s", data.ConversationLastMessageAt.Format(time.RFC3339))
 
 	sentCount := h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewMessage,
 		Data: map[string]interface{}{
-			"conversation_id":     data.ConversationID,
-			"message_id":          data.MessageID,
-			"platform_message_id": data.PlatformMessageID,
-			"message":             data.Message,
-			"customer_name":       data.CustomerName,
-			"customer_avatar":     data.CustomerAvatar,
-			"platform":            data.Platform,
-			"sender":              data.Sender,
+			"conversation_id":              data.ConversationID,
+			"message_id":                   data.MessageID,
+			"platform_message_id":          data.PlatformMessageID,
+			"message":                      data.Message,
+			"customer_name":                data.CustomerName,
+			"customer_avatar":              data.CustomerAvatar,
+			"platform":                     data.Platform,
+			"sender":                       data.Sender,
+			"conversation_unread_count":    data.ConversationUnreadCount,
+			"conversation_message_count":   data.ConversationMessageCount,
+			"conversation_last_message_at": data.ConversationLastMessageAt.Format(time.RFC3339),
 		},
 	})
 
@@ -507,19 +524,25 @@ func (h *WebSocketHub) SendNewComment(brandID uuid.UUID, data *NewCommentData) {
 	log.Printf("   → Customer: %s", data.CustomerName)
 	log.Printf("   → Platform: %s", data.Platform)
 	log.Printf("   → Content: %.50s...", data.Message)
+	log.Printf("   → Conversation unread: %d", data.ConversationUnreadCount)
+	log.Printf("   → Conversation messages: %d", data.ConversationMessageCount)
+	log.Printf("   → Conversation updated: %s", data.ConversationLastMessageAt.Format(time.RFC3339))
 
 	sentCount := h.BroadcastToBrand(brandID, &WebSocketMessage{
 		Type: WSTypeNewComment,
 		Data: map[string]interface{}{
-			"conversation_id":     data.ConversationID,
-			"message_id":          data.MessageID,
-			"platform_message_id": data.PlatformMessageID,
-			"post_id":             data.PostID,
-			"message":             data.Message,
-			"customer_name":       data.CustomerName,
-			"customer_avatar":     data.CustomerAvatar,
-			"platform":            data.Platform,
-			"sender":              data.Sender,
+			"conversation_id":              data.ConversationID,
+			"message_id":                   data.MessageID,
+			"platform_message_id":          data.PlatformMessageID,
+			"post_id":                      data.PostID,
+			"message":                      data.Message,
+			"customer_name":                data.CustomerName,
+			"customer_avatar":              data.CustomerAvatar,
+			"platform":                     data.Platform,
+			"sender":                       data.Sender,
+			"conversation_unread_count":    data.ConversationUnreadCount,
+			"conversation_message_count":   data.ConversationMessageCount,
+			"conversation_last_message_at": data.ConversationLastMessageAt.Format(time.RFC3339),
 		},
 	})
 

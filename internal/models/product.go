@@ -27,7 +27,8 @@ type Product struct {
 	Currency    string         `gorm:"default:'LAK'" json:"currency"`      // Currency code (USD, LAK, THB, etc.)
 	ImageURL    *string        `json:"image_url,omitempty"`                // OPTIONAL - main product image
 	Images      datatypes.JSON `gorm:"type:jsonb" json:"images,omitempty"` // OPTIONAL - additional images array
-	Category    *string        `json:"category,omitempty"`                 // OPTIONAL - product category
+	Category    *string        `json:"category,omitempty"`                 // OPTIONAL - product category (legacy string-based)
+	CategoryID  *uuid.UUID     `gorm:"type:uuid;index" json:"category_id,omitempty"` // OPTIONAL - new multi-level category system
 
 	// === Product Code/SKU for Auto-Order System ===
 	SKU         *string `gorm:"index" json:"sku,omitempty"`          // Product code like "AA01", "B02" (indexed for fast lookup)
@@ -54,7 +55,8 @@ type Product struct {
 	UpdatedAt time.Time `json:"updated_at"`
 
 	// Relationships
-	Brand BrandProfile `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"brand,omitempty"`
+	Brand         BrandProfile `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"brand,omitempty"`
+	ProductCategory *Category  `gorm:"foreignKey:CategoryID;constraint:OnDelete:SET NULL" json:"product_category,omitempty"`
 }
 
 // BeforeCreate hook to generate UUID

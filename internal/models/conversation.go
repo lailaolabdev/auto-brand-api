@@ -55,9 +55,10 @@ const (
 
 // Conversation represents a chat conversation with a customer
 type Conversation struct {
-	ID      uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
-	BrandID uuid.UUID `gorm:"type:uuid;not null;index" json:"brand_id"`
-	UserID  uuid.UUID `gorm:"type:uuid;not null;index" json:"user_id"` // Brand owner
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	BrandID    uuid.UUID  `gorm:"type:uuid;not null;index" json:"brand_id"`
+	UserID     uuid.UUID  `gorm:"type:uuid;not null;index" json:"user_id"`      // Brand owner
+	LocationID *uuid.UUID `gorm:"type:uuid;index" json:"location_id,omitempty"` // Location/branch handling this conversation
 
 	// Platform Information
 	Platform         ConversationPlatform `gorm:"type:varchar(20);not null;index" json:"platform"`

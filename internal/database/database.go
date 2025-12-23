@@ -75,6 +75,7 @@ func Migrate() error {
 		&models.User{},
 		&models.BrandProfile{},
 		&models.Product{},
+		&models.Category{}, // Multi-level product categories
 		&models.SocialConnection{},
 		&models.ContentPlan{},
 		&models.Post{},

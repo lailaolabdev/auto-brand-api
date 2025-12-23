@@ -362,6 +362,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	userHandler := handlers.NewUserHandler()
 	brandHandler := handlers.NewBrandHandler(s3Service) // S3 for logo uploads
 	productHandler := handlers.NewProductHandler()
+	categoryHandler := handlers.NewCategoryHandler() // Product categories (multi-level)
 	postHandler := handlers.NewPostHandler()
 	socialHandler := handlers.NewSocialHandler(
 		cfg.JWTSecret, // Encryption key for tokens
@@ -454,6 +455,18 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	products.Put("/:product_id", productHandler.UpdateProduct)       // Update product
 	products.Patch("/:product_id/stock", productHandler.UpdateStock) // Update stock quantity
 	products.Delete("/:product_id", productHandler.DeleteProduct)    // Delete product
+
+	// Category endpoints (multi-level product categories)
+	brands.Post("/:id/categories", categoryHandler.CreateCategory)       // Create category for brand
+	brands.Get("/:id/categories", categoryHandler.ListCategories)        // List all categories (supports ?tree=true for hierarchy)
+	brands.Get("/:id/categories/:category_id", categoryHandler.GetCategory) // Get specific category
+
+	// Category management endpoints (access by category_id)
+	categories := v1.Group("/categories", authMiddleware)
+	categories.Put("/:category_id", categoryHandler.UpdateCategory)                    // Update category
+	categories.Delete("/:category_id", categoryHandler.DeleteCategory)                 // Delete category (only if no products/children)
+	categories.Get("/:category_id/children", categoryHandler.GetCategoryChildren)      // Get direct children
+	categories.Get("/:category_id/products", categoryHandler.GetCategoryProducts)      // Get products in category
 
 	// Social connection endpoints (OAuth flow - fallback)
 	brands.Get("/:id/social/:platform/connect", socialHandler.GetConnectURL)       // Get OAuth URL (fallback for web)

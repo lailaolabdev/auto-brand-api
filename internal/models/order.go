@@ -47,12 +47,29 @@ const (
 	OrderSourceAPI      OrderSource = "api"       // From external API
 )
 
+// FulfillmentType represents how the order will be fulfilled
+type FulfillmentType string
+
+const (
+	FulfillmentTypeDelivery FulfillmentType = "delivery"
+	FulfillmentTypePickup   FulfillmentType = "pickup"
+	FulfillmentTypeOnline   FulfillmentType = "online" // Digital products
+)
+
 // Order represents a customer order
 type Order struct {
 	ID             uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	BrandID        uuid.UUID  `gorm:"type:uuid;not null;index" json:"brand_id"`
 	UserID         uuid.UUID  `gorm:"type:uuid;index" json:"user_id,omitempty"` // Brand owner (optional for auto-orders)
 	ConversationID *uuid.UUID `gorm:"type:uuid;index" json:"conversation_id,omitempty"`
+	LocationID     *uuid.UUID `gorm:"type:uuid;index" json:"location_id,omitempty"` // Which location/branch handles this order
+
+	// Affiliate Tracking
+	AffiliateID         *uuid.UUID `gorm:"type:uuid;index" json:"affiliate_id,omitempty"`
+	ReferralID          *uuid.UUID `gorm:"type:uuid;index" json:"referral_id,omitempty"`
+	AffiliateCommission float64    `gorm:"type:decimal(15,2);default:0.00" json:"affiliate_commission"`
+	CommissionStatus    string     `gorm:"type:varchar(30);default:'pending';index" json:"commission_status"` // 'pending', 'approved', 'paid', 'cancelled', 'clawed_back'
+	CommissionPaidAt    *time.Time `json:"commission_paid_at,omitempty"`
 
 	// Order Number (human readable)
 	OrderNumber string `gorm:"type:varchar(50);uniqueIndex" json:"order_number"`
@@ -65,11 +82,12 @@ type Order struct {
 	CustomerEmail      *string `gorm:"type:varchar(255)" json:"customer_email,omitempty"`
 
 	// Order Details
-	Platform      string      `gorm:"type:varchar(30)" json:"platform"`                      // facebook, tiktok, website
-	Source        string      `gorm:"type:varchar(30);default:'manual';index" json:"source"` // manual, auto_chat, website, api
-	Status        OrderStatus `gorm:"type:varchar(30);default:'pending';index" json:"status"`
-	PaymentMethod string      `gorm:"type:varchar(30);default:'pending'" json:"payment_method"`
-	IsAutoOrder   bool        `gorm:"default:false" json:"is_auto_order"` // True if auto-created from chat
+	Platform        string          `gorm:"type:varchar(30)" json:"platform"`                      // facebook, tiktok, website
+	Source          string          `gorm:"type:varchar(30);default:'manual';index" json:"source"` // manual, auto_chat, website, api
+	Status          OrderStatus     `gorm:"type:varchar(30);default:'pending';index" json:"status"`
+	PaymentMethod   string          `gorm:"type:varchar(30);default:'pending'" json:"payment_method"`
+	FulfillmentType FulfillmentType `gorm:"type:varchar(50);default:'delivery';index" json:"fulfillment_type"` // delivery, pickup, online
+	IsAutoOrder     bool            `gorm:"default:false" json:"is_auto_order"`                                // True if auto-created from chat
 
 	// Pricing
 	SubtotalAmount float64 `json:"subtotal_amount"` // Renamed from Subtotal for clarity
@@ -113,9 +131,11 @@ type Order struct {
 
 	// Relationships
 	Brand         BrandProfile         `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"brand,omitempty"`
+	Location      *Location            `gorm:"foreignKey:LocationID" json:"location,omitempty"`
 	Conversation  *Conversation        `gorm:"foreignKey:ConversationID" json:"conversation,omitempty"`
 	Items         []OrderItem          `gorm:"foreignKey:OrderID;constraint:OnDelete:CASCADE" json:"items,omitempty"`
 	StatusHistory []OrderStatusHistory `gorm:"foreignKey:OrderID;constraint:OnDelete:CASCADE" json:"status_history,omitempty"`
+	// Affiliate relationships will be added after affiliate models are imported
 }
 
 // BeforeCreate hook to generate UUID and order number
@@ -265,32 +285,43 @@ func (o *Order) UpdateStatus(tx *gorm.DB, newStatus OrderStatus, changedBy strin
 
 // OrderSummary is a simplified order view
 type OrderSummary struct {
-	ID           uuid.UUID   `json:"id"`
-	OrderNumber  string      `json:"order_number"`
-	Status       OrderStatus `json:"status"`
-	Source       string      `json:"source"`
-	IsAutoOrder  bool        `json:"is_auto_order"`
-	TotalAmount  float64     `json:"total_amount"`
-	Currency     string      `json:"currency"`
-	ItemCount    int         `json:"item_count"`
-	CustomerName *string     `json:"customer_name,omitempty"`
-	Platform     string      `json:"platform"`
-	CreatedAt    time.Time   `json:"created_at"`
+	ID              uuid.UUID       `json:"id"`
+	OrderNumber     string          `json:"order_number"`
+	Status          OrderStatus     `json:"status"`
+	Source          string          `json:"source"`
+	IsAutoOrder     bool            `json:"is_auto_order"`
+	FulfillmentType FulfillmentType `json:"fulfillment_type"`
+	TotalAmount     float64         `json:"total_amount"`
+	Currency        string          `json:"currency"`
+	ItemCount       int             `json:"item_count"`
+	CustomerName    *string         `json:"customer_name,omitempty"`
+	Platform        string          `json:"platform"`
+	LocationID      *uuid.UUID      `json:"location_id,omitempty"`
+	LocationName    *string         `json:"location_name,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
 }
 
 // ToSummary converts an order to a summary
 func (o *Order) ToSummary() OrderSummary {
+	var locationName *string
+	if o.Location != nil {
+		locationName = &o.Location.Name
+	}
+
 	return OrderSummary{
-		ID:           o.ID,
-		OrderNumber:  o.OrderNumber,
-		Status:       o.Status,
-		Source:       o.Source,
-		IsAutoOrder:  o.IsAutoOrder,
-		TotalAmount:  o.TotalAmount,
-		Currency:     o.Currency,
-		ItemCount:    len(o.Items),
-		CustomerName: o.CustomerName,
-		Platform:     o.Platform,
-		CreatedAt:    o.CreatedAt,
+		ID:              o.ID,
+		OrderNumber:     o.OrderNumber,
+		Status:          o.Status,
+		Source:          o.Source,
+		IsAutoOrder:     o.IsAutoOrder,
+		FulfillmentType: o.FulfillmentType,
+		TotalAmount:     o.TotalAmount,
+		Currency:        o.Currency,
+		ItemCount:       len(o.Items),
+		CustomerName:    o.CustomerName,
+		Platform:        o.Platform,
+		LocationID:      o.LocationID,
+		LocationName:    locationName,
+		CreatedAt:       o.CreatedAt,
 	}
 }

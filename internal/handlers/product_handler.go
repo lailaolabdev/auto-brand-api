@@ -28,7 +28,8 @@ type CreateProductRequest struct {
 	Currency    string    `json:"currency"`     // OPTIONAL (default: LAK)
 	ImageURL    *string   `json:"image_url"`    // OPTIONAL
 	Images      []string  `json:"images"`       // OPTIONAL - additional images
-	Category    *string   `json:"category"`     // OPTIONAL
+	Category    *string   `json:"category"`     // OPTIONAL - legacy string-based category
+	CategoryID  *string   `json:"category_id"`  // OPTIONAL - new multi-level category (UUID)
 	SKU         *string   `json:"sku"`          // OPTIONAL - product code like "AA01"
 	ProductCode *string   `json:"product_code"` // OPTIONAL - alias for SKU
 	Barcode     *string   `json:"barcode"`      // OPTIONAL - EAN/UPC barcode
@@ -102,6 +103,27 @@ func (h *ProductHandler) CreateProduct(c *fiber.Ctx) error {
 		})
 	}
 
+	// Parse category_id if provided
+	var categoryUUID *uuid.UUID
+	if req.CategoryID != nil && *req.CategoryID != "" {
+		parsed, err := uuid.Parse(*req.CategoryID)
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "Invalid category_id format",
+			})
+		}
+
+		// Verify category exists and belongs to same brand
+		var category models.Category
+		if err := db.Where("id = ? AND brand_id = ?", parsed, brandUUID).First(&category).Error; err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "Category not found",
+			})
+		}
+
+		categoryUUID = &parsed
+	}
+
 	// Create product model
 	product := models.Product{
 		BrandID:     brandUUID,
@@ -110,7 +132,8 @@ func (h *ProductHandler) CreateProduct(c *fiber.Ctx) error {
 		Price:       req.Price,
 		Currency:    "LAK", // Default for Laos
 		ImageURL:    req.ImageURL,
-		Category:    req.Category,
+		Category:    req.Category,    // Legacy string-based
+		CategoryID:  categoryUUID,    // New multi-level category
 		SKU:         req.SKU,
 		ProductCode: req.ProductCode,
 		Barcode:     req.Barcode,
@@ -228,8 +251,21 @@ func (h *ProductHandler) ListProducts(c *fiber.Ctx) error {
 		query = query.Where("status = ?", status)
 	}
 
+	// Legacy string-based category filter
 	if category := c.Query("category"); category != "" {
 		query = query.Where("category = ?", category)
+	}
+
+	// New category_id filter
+	if categoryID := c.Query("category_id"); categoryID != "" {
+		if categoryID == "null" || categoryID == "none" {
+			query = query.Where("category_id IS NULL")
+		} else {
+			catUUID, err := uuid.Parse(categoryID)
+			if err == nil {
+				query = query.Where("category_id = ?", catUUID)
+			}
+		}
 	}
 
 	var products []models.Product
@@ -355,6 +391,30 @@ func (h *ProductHandler) UpdateProduct(c *fiber.Ctx) error {
 	}
 	if req.Category != nil {
 		product.Category = req.Category
+	}
+	// Update category_id
+	if req.CategoryID != nil {
+		if *req.CategoryID == "" {
+			// Remove category
+			product.CategoryID = nil
+		} else {
+			catUUID, err := uuid.Parse(*req.CategoryID)
+			if err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+					"error": "Invalid category_id format",
+				})
+			}
+
+			// Verify category exists and belongs to same brand
+			var category models.Category
+			if err := db.Where("id = ? AND brand_id = ?", catUUID, product.BrandID).First(&category).Error; err != nil {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+					"error": "Category not found",
+				})
+			}
+
+			product.CategoryID = &catUUID
+		}
 	}
 	if req.SKU != nil {
 		product.SKU = req.SKU

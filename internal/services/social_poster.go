@@ -167,10 +167,13 @@ func (s *SocialPosterService) postFacebookSingleImage(connection *models.SocialC
 		return s.makeGraphAPIRequest(url, postData, "facebook")
 	}
 
-	// Single image post
+	// Single image post - Facebook fetches from public URL
+	imageURL := imageURLs[0]
+	log.Printf("📷 [Facebook] Posting image from URL: %s", imageURL)
+
 	url := fmt.Sprintf("https://graph.facebook.com/v18.0/%s/photos", pageID)
 	postData := map[string]interface{}{
-		"url":          imageURLs[0],
+		"url":          imageURL,
 		"caption":      post.Caption,
 		"access_token": accessToken,
 	}

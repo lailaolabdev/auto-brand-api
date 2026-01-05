@@ -70,7 +70,9 @@ func (s *S3Service) UploadFile(file *multipart.FileHeader, folder string) (strin
 	filename := fmt.Sprintf("%s%s", uuid.New().String(), ext)
 	key := fmt.Sprintf("%s/%s", folder, filename)
 
-	// Upload to S3
+	// Upload to S3 with public-read ACL
+	// Note: Your S3 bucket must have ACLs enabled for this to work.
+	// See: Bucket Settings > Object Ownership > ACLs enabled
 	_, err = s.client.PutObject(&s3.PutObjectInput{
 		Bucket:      aws.String(s.bucket),
 		Key:         aws.String(key),

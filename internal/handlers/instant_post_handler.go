@@ -30,6 +30,26 @@ type GenerateRequest struct {
 	Prompt   string `json:"prompt"`   // User's description of what they want to post
 }
 
+// parseGenerateRequest parses the request which can be JSON or multipart form
+func parseGenerateRequest(c *fiber.Ctx) (*GenerateRequest, error) {
+	contentType := c.Get("Content-Type")
+	
+	// Check if it's multipart form data
+	if strings.Contains(contentType, "multipart/form-data") {
+		return &GenerateRequest{
+			Platform: c.FormValue("platform"),
+			Prompt:   c.FormValue("prompt"),
+		}, nil
+	}
+	
+	// Otherwise parse as JSON
+	var req GenerateRequest
+	if err := c.BodyParser(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
 // Generate generates AI content for an instant post
 // POST /api/v1/instant-post/generate
 func (h *InstantPostHandler) Generate(c *fiber.Ctx) error {
@@ -77,8 +97,8 @@ func (h *InstantPostHandler) Generate(c *fiber.Ctx) error {
 		})
 	}
 
-	var req GenerateRequest
-	if err := c.BodyParser(&req); err != nil {
+	req, err := parseGenerateRequest(c)
+	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Invalid request body",
 		})
@@ -95,6 +115,24 @@ func (h *InstantPostHandler) Generate(c *fiber.Ctx) error {
 		req.Platform = "facebook" // Default to Facebook
 	}
 
+	// Handle optional image upload
+	var uploadedImageURL string
+	imageFile, err := c.FormFile("image")
+	if err == nil && imageFile != nil {
+		log.Printf("📷 [INSTANT POST] Image uploaded: %s (%d bytes)", imageFile.Filename, imageFile.Size)
+		
+		// Upload to S3 using the service
+		uploadedImageURL, err = h.service.UploadInstantPostImage(imageFile, brandUUID)
+		if err != nil {
+			// S3 upload failed - log warning but continue without image
+			log.Printf("⚠️ [INSTANT POST] Failed to upload image to S3: %v (continuing without image)", err)
+			// Don't fail the request - just proceed without the uploaded image
+			uploadedImageURL = ""
+		} else {
+			log.Printf("✅ [INSTANT POST] Image uploaded to: %s", uploadedImageURL)
+		}
+	}
+
 	// Check if brand has connected social account for this platform
 	connection, err := h.service.HasConnectedSocialAccount(brandUUID, req.Platform)
 	if err != nil || connection == nil {
@@ -108,10 +146,11 @@ func (h *InstantPostHandler) Generate(c *fiber.Ctx) error {
 
 	// Generate content
 	response, err := h.service.GenerateContent(c.Context(), &services.GenerateContentRequest{
-		BrandID:  brandUUID,
-		UserID:   userID,
-		Platform: req.Platform,
-		Prompt:   req.Prompt,
+		BrandID:        brandUUID,
+		UserID:         userID,
+		Platform:       req.Platform,
+		Prompt:         req.Prompt,
+		UploadedImage:  uploadedImageURL, // User-uploaded image takes priority
 	})
 	if err != nil {
 		log.Printf("🔴 [INSTANT POST] Generate - Failed: %v", err)

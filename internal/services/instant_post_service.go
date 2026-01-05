@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"mime/multipart"
 	"strings"
+	"time"
 
 	"github.com/digital-artisan/auto-brand-api/internal/models"
 	"github.com/google/generative-ai-go/genai"
@@ -44,12 +46,32 @@ func NewInstantPostService(
 	}
 }
 
+// UploadInstantPostImage uploads an image for instant post to S3
+func (s *InstantPostService) UploadInstantPostImage(file *multipart.FileHeader, brandID uuid.UUID) (string, error) {
+	if s.s3Service == nil {
+		return "", fmt.Errorf("S3 service not configured")
+	}
+
+	// Generate a unique folder path: instant-posts/{brand_id}/{timestamp}
+	folder := fmt.Sprintf("instant-posts/%s/%d", brandID.String(), time.Now().Unix())
+	
+	// Upload using S3 service - returns (key, url, error)
+	_, url, err := s.s3Service.UploadFile(file, folder)
+	if err != nil {
+		return "", fmt.Errorf("failed to upload image to S3: %w", err)
+	}
+
+	log.Printf("✅ [INSTANT POST] Image uploaded to S3: %s", url)
+	return url, nil
+}
+
 // GenerateContentRequest represents a request to generate instant post content
 type GenerateContentRequest struct {
-	BrandID  uuid.UUID
-	UserID   uuid.UUID
-	Platform string
-	Prompt   string
+	BrandID       uuid.UUID
+	UserID        uuid.UUID
+	Platform      string
+	Prompt        string
+	UploadedImage string // Optional: URL of user-uploaded image (takes priority over AI-generated)
 }
 
 // GenerateContentResponse represents the response from content generation
@@ -118,13 +140,20 @@ func (s *InstantPostService) GenerateContent(ctx context.Context, req *GenerateC
 		}
 	}
 
-	// Generate image (or use mock)
-	imageURL, err := s.aiService.GenerateImage(ctx, content.ImageDescription)
-	if err != nil {
-		log.Printf("⚠️ [INSTANT POST] Image generation failed: %v (using placeholder)", err)
-		// Use a direct placeholder image URL that Facebook can access
-		// Using placeholder.com which returns direct images without redirects
-		imageURL = "https://placehold.co/800x800/6366f1/white?text=Test+Post"
+	// Use uploaded image if provided, otherwise generate/use placeholder
+	var imageURL string
+	if req.UploadedImage != "" {
+		// User provided an image - use it directly
+		imageURL = req.UploadedImage
+		log.Printf("📷 [INSTANT POST] Using user-uploaded image: %s", imageURL)
+	} else {
+		// Try to generate image with AI
+		imageURL, err = s.aiService.GenerateImage(ctx, content.ImageDescription)
+		if err != nil {
+			log.Printf("⚠️ [INSTANT POST] Image generation failed: %v (using placeholder)", err)
+			// Use a direct placeholder image URL that Facebook can access
+			imageURL = "https://placehold.co/800x800/6366f1/white?text=Test+Post"
+		}
 	}
 
 	// Update session with generated content

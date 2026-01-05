@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,7 +66,12 @@ func (p *Post) GetImageURLs() []string {
 	}
 	
 	var images []map[string]interface{}
-	if err := p.Images.Scan(&images); err != nil {
+	// Use json.Unmarshal instead of Scan (Scan is for database operations)
+	if err := json.Unmarshal(p.Images, &images); err != nil {
+		// Fallback to single image if JSON parsing fails
+		if p.ImageURL != "" {
+			return []string{p.ImageURL}
+		}
 		return []string{}
 	}
 	

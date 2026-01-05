@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,7 +36,8 @@ type InstantPostSession struct {
 	GeneratedText     string  `gorm:"type:text" json:"generated_text"`
 	GeneratedHashtags string  `gorm:"type:text" json:"generated_hashtags"` // JSON array of hashtags
 	ImageDescription  string  `gorm:"type:text" json:"image_description"`  // Description used for image generation
-	ImageURL          *string `gorm:"type:varchar(500)" json:"image_url"`  // Generated image URL (S3)
+	ImageURL          *string `gorm:"type:varchar(500)" json:"image_url"`  // Primary image URL (for backward compat)
+	ImageURLs         string  `gorm:"type:text" json:"image_urls"`         // JSON array of image URLs (max 3)
 
 	// Final content (after user edits)
 	FinalText string `gorm:"type:text" json:"final_text"`
@@ -84,7 +86,24 @@ func (s *InstantPostSession) IsEditable() bool {
 
 // IsPublishable returns true if the session can be published
 func (s *InstantPostSession) IsPublishable() bool {
-	return s.Status == InstantPostStatusReady && s.ImageURL != nil && *s.ImageURL != ""
+	hasImages := (s.ImageURL != nil && *s.ImageURL != "") || (s.ImageURLs != "" && s.ImageURLs != "[]")
+	return s.Status == InstantPostStatusReady && hasImages
+}
+
+// GetImageURLs returns the list of image URLs
+func (s *InstantPostSession) GetImageURLs() []string {
+	if s.ImageURLs != "" && s.ImageURLs != "[]" {
+		// Parse JSON array
+		var urls []string
+		if err := json.Unmarshal([]byte(s.ImageURLs), &urls); err == nil {
+			return urls
+		}
+	}
+	// Fallback to single image URL
+	if s.ImageURL != nil && *s.ImageURL != "" {
+		return []string{*s.ImageURL}
+	}
+	return []string{}
 }
 
 // MarkAsReady marks the session as ready for review

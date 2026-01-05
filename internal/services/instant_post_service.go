@@ -67,21 +67,22 @@ func (s *InstantPostService) UploadInstantPostImage(file *multipart.FileHeader, 
 
 // GenerateContentRequest represents a request to generate instant post content
 type GenerateContentRequest struct {
-	BrandID       uuid.UUID
-	UserID        uuid.UUID
-	Platform      string
-	Prompt        string
-	UploadedImage string // Optional: URL of user-uploaded image (takes priority over AI-generated)
+	BrandID        uuid.UUID
+	UserID         uuid.UUID
+	Platform       string
+	Prompt         string
+	UploadedImages []string // Optional: URLs of user-uploaded images (max 3, takes priority over AI-generated)
 }
 
 // GenerateContentResponse represents the response from content generation
 type GenerateContentResponse struct {
-	SessionID        uuid.UUID `json:"session_id"`
-	GeneratedText    string    `json:"generated_text"`
-	GeneratedHashtags []string `json:"generated_hashtags"`
-	ImageURL         string    `json:"image_url"`
-	ImageDescription string    `json:"image_description"`
-	Status           string    `json:"status"`
+	SessionID         uuid.UUID `json:"session_id"`
+	GeneratedText     string    `json:"generated_text"`
+	GeneratedHashtags []string  `json:"generated_hashtags"`
+	ImageURL          string    `json:"image_url"`            // Primary image (backward compat)
+	ImageURLs         []string  `json:"image_urls"`           // All image URLs
+	ImageDescription  string    `json:"image_description"`
+	Status            string    `json:"status"`
 }
 
 // InstantPostGeneratedContent represents AI-generated content for instant post
@@ -140,29 +141,33 @@ func (s *InstantPostService) GenerateContent(ctx context.Context, req *GenerateC
 		}
 	}
 
-	// Use uploaded image if provided, otherwise generate/use placeholder
-	var imageURL string
-	if req.UploadedImage != "" {
-		// User provided an image - use it directly
-		imageURL = req.UploadedImage
-		log.Printf("📷 [INSTANT POST] Using user-uploaded image: %s", imageURL)
+	// Use uploaded images if provided, otherwise generate/use placeholder
+	var imageURLs []string
+	if len(req.UploadedImages) > 0 {
+		// User provided images - use them directly
+		imageURLs = req.UploadedImages
+		log.Printf("📷 [INSTANT POST] Using %d user-uploaded images", len(imageURLs))
 	} else {
 		// Try to generate image with AI
-		imageURL, err = s.aiService.GenerateImage(ctx, content.ImageDescription)
+		imageURL, err := s.aiService.GenerateImage(ctx, content.ImageDescription)
 		if err != nil {
 			log.Printf("⚠️ [INSTANT POST] Image generation failed: %v (using placeholder)", err)
 			// Use a direct placeholder image URL that Facebook can access
 			imageURL = "https://placehold.co/800x800/6366f1/white?text=Test+Post"
 		}
+		imageURLs = []string{imageURL}
 	}
 
 	// Update session with generated content
 	hashtagsJSON, _ := json.Marshal(content.Hashtags)
+	imageURLsJSON, _ := json.Marshal(imageURLs)
 	session.GeneratedText = content.Caption
 	session.GeneratedHashtags = string(hashtagsJSON)
 	session.ImageDescription = content.ImageDescription
-	if imageURL != "" {
-		session.ImageURL = &imageURL
+	session.ImageURLs = string(imageURLsJSON)
+	// Also set primary ImageURL for backward compatibility
+	if len(imageURLs) > 0 {
+		session.ImageURL = &imageURLs[0]
 	}
 	session.MarkAsReady()
 
@@ -170,15 +175,22 @@ func (s *InstantPostService) GenerateContent(ctx context.Context, req *GenerateC
 		return nil, fmt.Errorf("failed to update session: %w", err)
 	}
 
-	log.Printf("✅ [INSTANT POST] Content generated for session %s", session.ID)
+	log.Printf("✅ [INSTANT POST] Content generated for session %s with %d images", session.ID, len(imageURLs))
+
+	// Return primary image URL for backward compat
+	primaryImageURL := ""
+	if len(imageURLs) > 0 {
+		primaryImageURL = imageURLs[0]
+	}
 
 	return &GenerateContentResponse{
-		SessionID:        session.ID,
-		GeneratedText:    content.Caption,
+		SessionID:         session.ID,
+		GeneratedText:     content.Caption,
 		GeneratedHashtags: content.Hashtags,
-		ImageURL:         imageURL,
-		ImageDescription: content.ImageDescription,
-		Status:           string(session.Status),
+		ImageURL:          primaryImageURL,
+		ImageURLs:         imageURLs,
+		ImageDescription:  content.ImageDescription,
+		Status:            string(session.Status),
 	}, nil
 }
 
@@ -471,39 +483,60 @@ func (s *InstantPostService) Publish(ctx context.Context, req *PublishRequest) (
 		}, nil
 	}
 
-	// Create a temporary Post model for the poster service
-	imageURL := ""
-	if session.ImageURL != nil {
-		imageURL = *session.ImageURL
+	// Get image URLs from session
+	imageURLs := session.GetImageURLs()
+	
+	// Fix problematic image URLs (redirects don't work with Facebook)
+	for i, url := range imageURLs {
+		if strings.Contains(url, "picsum.photos") {
+			log.Printf("⚠️ [INSTANT POST] Detected picsum URL (uses redirects), replacing with direct placeholder")
+			imageURLs[i] = "https://placehold.co/800x800/6366f1/white?text=Test+Post"
+		}
 	}
+	
+	// Create a temporary Post model for the poster service
 	tempPost := &models.Post{
 		Caption:        session.GetFinalText(),
-		ImageURL:       imageURL,
 		PlatformTarget: session.Platform,
-		PostType:       "single_image",
 	}
-
-	// Fix problematic image URLs (redirects don't work with Facebook)
-	if imageURL != "" && strings.Contains(imageURL, "picsum.photos") {
-		log.Printf("⚠️ [INSTANT POST] Detected picsum URL (uses redirects), replacing with direct placeholder")
-		imageURL = "https://placehold.co/800x800/6366f1/white?text=Test+Post"
-		tempPost.ImageURL = imageURL
+	
+	// Set post type and images based on count
+	if len(imageURLs) > 1 {
+		tempPost.PostType = "carousel"
+		// For carousel posts, we need to set the Images JSON field
+		// Convert imageURLs to JSON format: [{"url": "..."}, {"url": "..."}, ...]
+		var imagesData []map[string]interface{}
+		for _, url := range imageURLs {
+			imagesData = append(imagesData, map[string]interface{}{"url": url})
+		}
+		imagesJSON, _ := json.Marshal(imagesData)
+		tempPost.Images = imagesJSON
+		// Also set primary image URL for backward compatibility
+		tempPost.ImageURL = imageURLs[0]
+	} else if len(imageURLs) == 1 {
+		tempPost.PostType = "single_image"
+		tempPost.ImageURL = imageURLs[0]
+	} else {
+		tempPost.PostType = "text_only"
+		tempPost.ImageURL = ""
 	}
 
 	// Log what we're about to post
 	log.Printf("📤 [INSTANT POST] Posting to Facebook:")
 	log.Printf("   Page ID: %s", connection.ProviderAccountID)
 	log.Printf("   Caption: %d chars", len(tempPost.Caption))
-	log.Printf("   Image URL: %s", imageURL)
+	log.Printf("   Post Type: %s", tempPost.PostType)
+	log.Printf("   Image URLs: %d images", len(imageURLs))
 	log.Printf("   Access Token: %s...%s", accessToken[:10], accessToken[len(accessToken)-5:])
 
 	// Post to social media
 	result, err := s.posterService.PostToFacebook(&connection, tempPost, accessToken)
 	
 	// If image posting fails, try text-only post
-	if (err != nil || !result.Success) && imageURL != "" {
+	if (err != nil || !result.Success) && len(imageURLs) > 0 {
 		log.Printf("⚠️ [INSTANT POST] Image post failed, trying text-only post...")
 		tempPost.ImageURL = ""
+		tempPost.PostType = "text_only"
 		result, err = s.posterService.PostToFacebook(&connection, tempPost, accessToken)
 	}
 	

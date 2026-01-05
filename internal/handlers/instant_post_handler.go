@@ -115,21 +115,41 @@ func (h *InstantPostHandler) Generate(c *fiber.Ctx) error {
 		req.Platform = "facebook" // Default to Facebook
 	}
 
-	// Handle optional image upload
-	var uploadedImageURL string
-	imageFile, err := c.FormFile("image")
-	if err == nil && imageFile != nil {
-		log.Printf("📷 [INSTANT POST] Image uploaded: %s (%d bytes)", imageFile.Filename, imageFile.Size)
-		
-		// Upload to S3 using the service
-		uploadedImageURL, err = h.service.UploadInstantPostImage(imageFile, brandUUID)
-		if err != nil {
-			// S3 upload failed - log warning but continue without image
-			log.Printf("⚠️ [INSTANT POST] Failed to upload image to S3: %v (continuing without image)", err)
-			// Don't fail the request - just proceed without the uploaded image
-			uploadedImageURL = ""
-		} else {
-			log.Printf("✅ [INSTANT POST] Image uploaded to: %s", uploadedImageURL)
+	// Handle optional image uploads (supports both single 'image' and multiple 'images')
+	var uploadedImageURLs []string
+	
+	// First, check for multiple images with key 'images'
+	form, err := c.MultipartForm()
+	if err == nil && form != nil && form.File != nil {
+		if files, ok := form.File["images"]; ok && len(files) > 0 {
+			log.Printf("📷 [INSTANT POST] Multiple images uploaded: %d files", len(files))
+			for i, imageFile := range files {
+				if i >= 3 { // Max 3 images
+					break
+				}
+				imageURL, err := h.service.UploadInstantPostImage(imageFile, brandUUID)
+				if err != nil {
+					log.Printf("⚠️ [INSTANT POST] Failed to upload image %d to S3: %v", i+1, err)
+				} else {
+					uploadedImageURLs = append(uploadedImageURLs, imageURL)
+					log.Printf("✅ [INSTANT POST] Image %d uploaded to: %s", i+1, imageURL)
+				}
+			}
+		}
+	}
+	
+	// Fallback: check for single image with key 'image' (backward compatibility)
+	if len(uploadedImageURLs) == 0 {
+		imageFile, err := c.FormFile("image")
+		if err == nil && imageFile != nil {
+			log.Printf("📷 [INSTANT POST] Single image uploaded: %s (%d bytes)", imageFile.Filename, imageFile.Size)
+			imageURL, err := h.service.UploadInstantPostImage(imageFile, brandUUID)
+			if err != nil {
+				log.Printf("⚠️ [INSTANT POST] Failed to upload image to S3: %v (continuing without image)", err)
+			} else {
+				uploadedImageURLs = append(uploadedImageURLs, imageURL)
+				log.Printf("✅ [INSTANT POST] Image uploaded to: %s", imageURL)
+			}
 		}
 	}
 
@@ -150,7 +170,7 @@ func (h *InstantPostHandler) Generate(c *fiber.Ctx) error {
 		UserID:         userID,
 		Platform:       req.Platform,
 		Prompt:         req.Prompt,
-		UploadedImage:  uploadedImageURL, // User-uploaded image takes priority
+		UploadedImages: uploadedImageURLs, // User-uploaded images take priority
 	})
 	if err != nil {
 		log.Printf("🔴 [INSTANT POST] Generate - Failed: %v", err)

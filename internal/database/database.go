@@ -88,6 +88,7 @@ func Migrate() error {
 		&models.DeviceToken{},
 		&models.Notification{},
 		&models.NotificationPreference{},
+		&models.InstantPostSession{}, // Instant post (quick AI content generation)
 	)
 
 	if err != nil {

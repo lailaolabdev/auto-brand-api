@@ -167,7 +167,7 @@ func main() {
 	}
 
 	// Register social posting job (runs every 10 minutes)
-	postingJob := jobs.NewSocialPostingJob(cfg.JWTSecret)
+	postingJob := jobs.NewSocialPostingJob(cfg.JWTSecret, facebookService, tiktokService)
 	if addErr := scheduler.AddJob(postingJob); addErr != nil {
 		log.Printf("⚠️ Failed to register social posting job: %v", addErr)
 	}
@@ -178,6 +178,16 @@ func main() {
 
 	// Initialize content strategy service for async content plan generation
 	strategyService := services.NewContentStrategyService(aiService)
+
+	// Initialize instant post service for quick AI content generation and posting
+	instantPostService := services.NewInstantPostService(
+		database.GetDB(),
+		aiService,
+		s3Service,
+		facebookService,
+		cfg.JWTSecret,
+	)
+	log.Println("✅ Instant post service initialized")
 
 	// ⚠️ PRODUCTION NOTE: Background Worker Disabled
 	// The content plan worker is commented out for production deployments.
@@ -278,7 +288,7 @@ func main() {
 	wsHandler := handlers.NewWebSocketHandler(cfg.JWTSecret)
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, tiktokService, webhookQueueService, phapayService, notificationService, notificationQueueService, wsHandler)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, tiktokService, webhookQueueService, phapayService, notificationService, notificationQueueService, wsHandler, instantPostService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -303,7 +313,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, tiktokService *services.TikTokService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService, wsHandler *handlers.WebSocketHandler) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, tiktokService *services.TikTokService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService, wsHandler *handlers.WebSocketHandler, instantPostService *services.InstantPostService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -398,6 +408,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Social page handler (multi-page management)
 	socialPageHandler := handlers.NewSocialPageHandler(cfg.JWTSecret, facebookService)
+
+	// Instant post handler (quick AI content generation and posting)
+	instantPostHandler := handlers.NewInstantPostHandler(instantPostService)
 
 	// Auth middleware
 	authMiddleware := middleware.AuthMiddleware(cfg.JWTSecret)
@@ -501,6 +514,11 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Post("/:id/checkout", paymentHandler.CreateCheckout)
 	brands.Get("/:id/subscription", paymentHandler.GetSubscriptionStatus)
 
+	// Instant post endpoints (quick AI content generation and posting)
+	brands.Post("/:id/instant-post/generate", instantPostHandler.Generate)           // Generate AI content
+	brands.Get("/:id/instant-posts", instantPostHandler.GetHistory)                  // Get instant post history
+	brands.Get("/:id/instant-post/check-connection", instantPostHandler.CheckSocialConnection) // Check if social account connected
+
 	// Order endpoints (e-commerce from AI chatbot)
 	brands.Get("/:id/orders", orderHandler.ListOrders)          // List orders for brand
 	brands.Get("/:id/orders/stats", orderHandler.GetOrderStats) // Get order statistics
@@ -556,7 +574,17 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Put("/:id", postHandler.UpdatePost)
 	posts.Patch("/:id/approve", postHandler.ApprovePost)
 	posts.Post("/:id/regenerate", postHandler.RegeneratePost)
+	posts.Post("/:id/publish-now", postHandler.PublishNow) // NEW: Immediate posting
+	posts.Post("/:id/retry", postHandler.RetryFailedPost)  // NEW: Retry failed post
 	posts.Delete("/:id", postHandler.DeletePost)
+
+	// Instant post session management endpoints
+	instantPosts := v1.Group("/instant-post", authMiddleware)
+	instantPosts.Get("/:session_id", instantPostHandler.GetSession)                     // Get session details
+	instantPosts.Patch("/:session_id/text", instantPostHandler.UpdateText)              // Update text
+	instantPosts.Post("/:session_id/regenerate-text", instantPostHandler.RegenerateText)   // Regenerate text
+	instantPosts.Post("/:session_id/regenerate-image", instantPostHandler.RegenerateImage) // Regenerate image
+	instantPosts.Post("/:session_id/publish", instantPostHandler.Publish)               // Publish to social media
 
 	// Content plan endpoints (access by plan_id)
 	contentPlans := v1.Group("/content-plans", authMiddleware)

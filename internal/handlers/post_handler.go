@@ -1,14 +1,19 @@
 package handlers
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"log"
 	"time"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
 	"github.com/digital-artisan/auto-brand-api/internal/models"
+	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 )
 
 // PostHandler handles post-related requests
@@ -21,11 +26,14 @@ func NewPostHandler() *PostHandler {
 
 // CreatePostRequest represents the request to create a post
 type CreatePostRequest struct {
-	BrandID        string    `json:"brand_id" validate:"required"`
+	BrandID        string   `json:"brand_id" validate:"required"`
 	ScheduledTime  time.Time `json:"scheduled_time" validate:"required"`
 	Caption        string    `json:"caption"`
 	PlatformTarget string    `json:"platform_target" validate:"required"`
-	ImageURL       string    `json:"image_url"`
+	ImageURL       string    `json:"image_url"`                      // Legacy: single image
+	Images         []string  `json:"images"`                         // NEW: multiple images for carousel
+	VideoURL       *string   `json:"video_url"`                      // NEW: video URL for video posts
+	PostType       string    `json:"post_type"`                      // NEW: single_image, carousel, video, story
 }
 
 // UpdatePostRequest represents the request to update a post
@@ -33,7 +41,10 @@ type UpdatePostRequest struct {
 	ScheduledTime  *time.Time `json:"scheduled_time"`
 	Caption        *string    `json:"caption"`
 	PlatformTarget *string    `json:"platform_target"`
-	ImageURL       *string    `json:"image_url"`
+	ImageURL       *string    `json:"image_url"`              // Legacy: single image
+	Images         *[]string  `json:"images"`                 // NEW: multiple images
+	VideoURL       *string    `json:"video_url"`              // NEW: video URL
+	PostType       *string    `json:"post_type"`              // NEW: post type
 	Status         *string    `json:"status"`
 }
 
@@ -147,13 +158,64 @@ func (h *PostHandler) CreatePost(c *fiber.Ctx) error {
 		})
 	}
 
+	// Determine post type
+	postType := req.PostType
+	if postType == "" {
+		if req.VideoURL != nil && *req.VideoURL != "" {
+			postType = "video"
+		} else if len(req.Images) > 1 {
+			postType = "carousel"
+		} else {
+			postType = "single_image"
+		}
+	}
+
+	// Validate post type
+	validPostTypes := map[string]bool{
+		"single_image": true,
+		"carousel":     true,
+		"video":        true,
+		"story":        true,
+	}
+	if !validPostTypes[postType] {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post_type. Must be single_image, carousel, video, or story",
+		})
+	}
+
+	// Convert images array to JSON
+	var imagesJSON datatypes.JSON
+	if len(req.Images) > 0 {
+		// Build array of image objects
+		imageObjects := make([]map[string]string, len(req.Images))
+		for i, url := range req.Images {
+			imageObjects[i] = map[string]string{
+				"url": url,
+				"alt": fmt.Sprintf("Image %d", i+1),
+			}
+		}
+		imagesBytes, _ := json.Marshal(imageObjects)
+		imagesJSON = datatypes.JSON(imagesBytes)
+	} else if req.ImageURL != "" {
+		// Legacy single image - convert to array
+		imageObjects := []map[string]string{{
+			"url": req.ImageURL,
+			"alt": "Image 1",
+		}}
+		imagesBytes, _ := json.Marshal(imageObjects)
+		imagesJSON = datatypes.JSON(imagesBytes)
+	}
+
 	// Create post
 	post := models.Post{
 		BrandID:        brandID,
 		ScheduledTime:  req.ScheduledTime,
 		Caption:        req.Caption,
 		PlatformTarget: req.PlatformTarget,
-		ImageURL:       req.ImageURL,
+		ImageURL:       req.ImageURL, // Keep legacy field for backward compatibility
+		Images:         imagesJSON,
+		VideoURL:       req.VideoURL,
+		PostType:       postType,
 		Status:         "draft",
 	}
 
@@ -622,4 +684,196 @@ func (h *PostHandler) BulkDeletePosts(c *fiber.Ctx) error {
 
 	log.Printf("✅ [POST] BulkDeletePosts - Deleted %d/%d posts", response.Deleted, response.Total)
 	return c.JSON(response)
+}
+
+// PublishNowRequest represents request to immediately publish a post
+type PublishNowRequest struct {
+	SkipValidation bool `json:"skip_validation"` // Optional: skip media validation
+}
+
+// PublishNow publishes a post immediately without waiting for scheduled time
+func (h *PostHandler) PublishNow(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] PublishNow - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		log.Printf("🔴 [POST] PublishNow - Failed to get user ID: %v", err)
+		return err
+	}
+
+	postID := c.Params("id")
+	if postID == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Post ID is required",
+		})
+	}
+
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	var req PublishNowRequest
+	// Parse body (optional)
+	c.BodyParser(&req)
+
+	db := database.GetDB()
+
+	// Find post and verify ownership
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		Preload("Brand").
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Check if already posted
+	if post.Status == "posted" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":         "Post has already been published",
+			"external_post_id": post.ExternalPostID,
+		})
+	}
+
+	// Validate media (unless skipped)
+	if !req.SkipValidation {
+		mediaValidator := services.NewMediaValidatorService()
+		imageURLs := post.GetImageURLs()
+		
+		if err := mediaValidator.ValidatePostMedia(imageURLs, post.VideoURL, post.PostType, post.PlatformTarget); err != nil {
+			log.Printf("⚠️ [POST] PublishNow - Media validation failed: %v", err)
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": fmt.Sprintf("Media validation failed: %v", err),
+			})
+		}
+	}
+
+	// Get social connection
+	var connection models.SocialConnection
+	if err := db.Where("brand_id = ? AND platform = ? AND status = ?", 
+		post.BrandID, post.PlatformTarget, "active").First(&connection).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": fmt.Sprintf("No active %s connection found for this brand", post.PlatformTarget),
+		})
+	}
+
+	// Decrypt access token (using base64 decode as fallback)
+	accessTokenBytes, err := DecodeToken(string(connection.EncryptedToken))
+	if err != nil {
+		log.Printf("🔴 [POST] PublishNow - Failed to decrypt token: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to decrypt access token",
+		})
+	}
+	accessToken := string(accessTokenBytes)
+
+	// Post to social media with retry
+	socialPoster := services.NewSocialPosterService()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	result, err := socialPoster.PostWithRetry(ctx, &connection, &post, accessToken, 2)
+
+	// Update post status
+	if err != nil || !result.Success {
+		errorMsg := result.ErrorMessage
+		if errorMsg == "" && err != nil {
+			errorMsg = err.Error()
+		}
+
+		post.Status = "failed"
+		post.ErrorMessage = &errorMsg
+		post.RetryCount++
+		db.Save(&post)
+
+		log.Printf("❌ [POST] PublishNow - Failed to publish: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error":         "Failed to publish post",
+			"error_message": errorMsg,
+			"can_retry":     post.CanRetry(),
+		})
+	}
+
+	// Success - update post
+	post.Status = "posted"
+	externalID := result.ExternalPostID
+	post.ExternalPostID = &externalID
+	post.ErrorMessage = nil
+	
+	if err := db.Save(&post).Error; err != nil {
+		log.Printf("⚠️ [POST] PublishNow - Post succeeded but failed to update database: %v", err)
+	}
+
+	log.Printf("✅ [POST] PublishNow - Post %s published successfully to %s (External ID: %s)", 
+		postUUID, post.PlatformTarget, externalID)
+
+	// Reload with relationships
+	db.Preload("Brand").First(&post, post.ID)
+
+	return c.JSON(fiber.Map{
+		"message":         "Post published successfully",
+		"post":            post,
+		"external_post_id": externalID,
+		"platform":        post.PlatformTarget,
+	})
+}
+
+// RetryFailedPost retries posting a failed post
+func (h *PostHandler) RetryFailedPost(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] RetryFailedPost - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Find post and verify ownership
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Check if can retry
+	if !post.CanRetry() {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Cannot retry this post (status: %s, retry_count: %d)", post.Status, post.RetryCount),
+		})
+	}
+
+	// Reset status to approved so it can be picked up by posting job
+	// Or call PublishNow logic
+	post.Status = "approved"
+	post.ScheduledTime = time.Now() // Schedule for immediate posting
+	
+	if err := db.Save(&post).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to retry post",
+		})
+	}
+
+	log.Printf("✅ [POST] RetryFailedPost - Post %s marked for retry", postUUID)
+
+	return c.JSON(fiber.Map{
+		"message": "Post queued for retry",
+		"post":    post,
+	})
 }

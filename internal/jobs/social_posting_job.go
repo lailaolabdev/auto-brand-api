@@ -14,15 +14,23 @@ import (
 
 // SocialPostingJob handles automated posting to social media
 type SocialPostingJob struct {
-	socialPoster  *services.SocialPosterService
-	encryptionKey string
+	socialPoster    *services.SocialPosterService
+	facebookService *services.FacebookService
+	tiktokService   *services.TikTokService
+	encryptionKey   string
 }
 
 // NewSocialPostingJob creates a new social posting job
-func NewSocialPostingJob(encryptionKey string) *SocialPostingJob {
+func NewSocialPostingJob(encryptionKey string, fbService *services.FacebookService, ttService *services.TikTokService) *SocialPostingJob {
+	poster := services.NewSocialPosterService()
+	poster.SetFacebookService(fbService)
+	poster.SetTikTokService(ttService)
+	
 	return &SocialPostingJob{
-		socialPoster:  services.NewSocialPosterService(),
-		encryptionKey: encryptionKey,
+		socialPoster:    poster,
+		facebookService: fbService,
+		tiktokService:   ttService,
+		encryptionKey:   encryptionKey,
 	}
 }
 
@@ -112,22 +120,40 @@ func (j *SocialPostingJob) postToSocial(ctx context.Context, post *models.Post) 
 	accessToken, err := j.decryptToken(connection.EncryptedToken)
 	if err != nil {
 		post.Status = "failed"
+		errorMsg := "Failed to decrypt access token"
+		post.ErrorMessage = &errorMsg
 		db.Save(post)
 		return fmt.Errorf("failed to decrypt access token: %w", err)
 	}
 
-	// Post to the platform
+	// Post to the platform with retry
 	var result *services.PostResult
 
-	switch platform {
-	case "facebook":
-		result, err = j.socialPoster.PostToFacebook(&connection, post, accessToken)
-	case "tiktok":
-		result, err = j.socialPoster.PostToTikTok(&connection, post, accessToken)
-	case "instagram":
-		result, err = j.socialPoster.PostToInstagram(&connection, post, accessToken)
-	default:
-		return fmt.Errorf("unsupported platform: %s", platform)
+	result, err = j.socialPoster.PostWithRetry(ctx, &connection, post, accessToken, 2)
+
+	// Check if error is due to expired token
+	if err != nil && j.isTokenExpiredError(err, result) {
+		log.Printf("🔄 [Posting Job] Token expired, attempting refresh for %s", platform)
+		
+		// Attempt to refresh token
+		newToken, refreshErr := j.refreshToken(ctx, &connection)
+		if refreshErr != nil {
+			log.Printf("❌ [Posting Job] Token refresh failed: %v", refreshErr)
+			post.Status = "failed"
+			errorMsg := fmt.Sprintf("Token expired and refresh failed: %v", refreshErr)
+			post.ErrorMessage = &errorMsg
+			
+			// Mark connection as expired
+			connection.Status = "token_expired"
+			db.Save(&connection)
+			db.Save(post)
+			return fmt.Errorf("token expired and refresh failed: %w", refreshErr)
+		}
+
+		log.Printf("✅ [Posting Job] Token refreshed successfully, retrying post")
+		
+		// Retry with new token
+		result, err = j.socialPoster.PostWithRetry(ctx, &connection, post, newToken, 1)
 	}
 
 	// Update post status based on result
@@ -187,4 +213,132 @@ func (j *SocialPostingJob) GetSchedule() string {
 // GetName returns the job name
 func (j *SocialPostingJob) GetName() string {
 	return "Social Media Posting"
+}
+
+// isTokenExpiredError checks if error is due to expired token
+func (j *SocialPostingJob) isTokenExpiredError(err error, result *services.PostResult) bool {
+	if err == nil {
+		return false
+	}
+
+	errStr := err.Error()
+	expiredIndicators := []string{
+		"token expired",
+		"token is expired",
+		"invalid oauth access token",
+		"OAuthException",
+		"Error validating access token",
+		"access token has expired",
+	}
+
+	for _, indicator := range expiredIndicators {
+		if contains(errStr, indicator) {
+			return true
+		}
+	}
+
+	// Check result error message
+	if result != nil && result.ErrorMessage != "" {
+		for _, indicator := range expiredIndicators {
+			if contains(result.ErrorMessage, indicator) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// refreshToken refreshes an expired OAuth token
+func (j *SocialPostingJob) refreshToken(ctx context.Context, connection *models.SocialConnection) (string, error) {
+	db := database.GetDB()
+
+	switch connection.Platform {
+	case "facebook", "instagram":
+		// Facebook/Instagram use long-lived tokens that don't have refresh tokens
+		// Need to re-authenticate via OAuth
+		return "", fmt.Errorf("Facebook tokens require re-authentication via OAuth")
+
+	case "tiktok":
+		// TikTok has refresh tokens
+		if j.tiktokService == nil {
+			return "", fmt.Errorf("TikTok service not available")
+		}
+
+		// Decrypt refresh token
+		refreshToken, err := j.decryptToken(connection.RefreshToken)
+		if err != nil {
+			return "", fmt.Errorf("failed to decrypt refresh token: %w", err)
+		}
+
+		// Refresh with TikTok
+		tokenResp, err := j.tiktokService.RefreshToken(ctx, refreshToken)
+		if err != nil {
+			return "", fmt.Errorf("TikTok token refresh failed: %w", err)
+		}
+
+		// Encrypt and save new tokens
+		encryptedAccessToken, err := j.encryptToken(tokenResp.AccessToken)
+		if err != nil {
+			return "", fmt.Errorf("failed to encrypt new access token: %w", err)
+		}
+
+		encryptedRefreshToken, err := j.encryptToken(tokenResp.RefreshToken)
+		if err != nil {
+			return "", fmt.Errorf("failed to encrypt new refresh token: %w", err)
+		}
+
+		// Update connection with new tokens
+		connection.EncryptedToken = encryptedAccessToken
+		connection.RefreshToken = encryptedRefreshToken
+		newExpiry := time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second)
+		connection.TokenExpiry = &newExpiry
+		connection.Status = "active"
+
+		if err := db.Save(connection).Error; err != nil {
+			return "", fmt.Errorf("failed to save refreshed token: %w", err)
+		}
+
+		log.Printf("✅ [Token Refresh] Successfully refreshed %s token", connection.Platform)
+		return tokenResp.AccessToken, nil
+
+	default:
+		return "", fmt.Errorf("token refresh not supported for platform: %s", connection.Platform)
+	}
+}
+
+// encryptToken encrypts a token (placeholder - should use actual encryption)
+func (j *SocialPostingJob) encryptToken(token string) ([]byte, error) {
+	// TODO: Implement actual encryption using j.encryptionKey
+	// For now, return as bytes (this matches current implementation)
+	return []byte(token), nil
+}
+
+// contains checks if a string contains a substring (case-insensitive)
+func contains(s, substr string) bool {
+	// Simple case-insensitive contains
+	sLower := toLower(s)
+	substrLower := toLower(substr)
+	return len(sLower) >= len(substrLower) && findSubstr(sLower, substrLower)
+}
+
+func toLower(s string) string {
+	result := ""
+	for _, char := range s {
+		if char >= 'A' && char <= 'Z' {
+			result += string(char + 32)
+		} else {
+			result += string(char)
+		}
+	}
+	return result
+}
+
+func findSubstr(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
 }

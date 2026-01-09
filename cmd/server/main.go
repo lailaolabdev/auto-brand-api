@@ -386,6 +386,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Content plan handler (AI-powered content strategy) - uses strategyService from main()
 	contentPlanHandler := handlers.NewContentPlanHandler(strategyService)
+	
+	// Pricing handler (content plan pricing - LAK, THB, USD)
+	pricingHandler := handlers.NewPricingHandler()
 
 	// Webhook handler (Facebook, TikTok, etc.) - uses Redis queue for scalability
 	webhookHandler := handlers.NewWebhookHandler(
@@ -455,6 +458,11 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Brand logo upload (simple endpoint - replaces old Assets API)
 	brands.Post("/:id/logo", brandHandler.UploadLogo)
 	brands.Delete("/:id/logo", brandHandler.DeleteLogo)
+
+	// Brand setup status (for content planning pre-requisite check)
+	brandSetupHandler := handlers.NewBrandSetupHandler()
+	brands.Get("/current/setup-status", brandSetupHandler.GetSetupStatus)
+	brands.Get("/current/products/for-selection", brandSetupHandler.GetProductsForSelection)
 
 	// Product endpoints (product catalog management)
 	brands.Post("/:id/products", productHandler.CreateProduct)                 // Create product for brand
@@ -588,6 +596,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 
 	// Content plan endpoints (access by plan_id)
 	contentPlans := v1.Group("/content-plans", authMiddleware)
+	contentPlans.Get("/pricing", pricingHandler.GetContentPlanPricing)         // Get pricing options (LAK, THB, USD)
 	contentPlans.Get("/:plan_id", contentPlanHandler.GetContentPlan)           // Get specific plan
 	contentPlans.Put("/:plan_id", contentPlanHandler.UpdateContentPlan)        // Update plan metadata
 	contentPlans.Get("/:plan_id/posts", contentPlanHandler.GetPlanPosts)       // Get all posts in plan

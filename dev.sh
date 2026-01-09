@@ -71,7 +71,7 @@ echo ""
 echo "🐳 Checking Docker containers..."
 if ! docker ps | grep -q autobrand-postgres; then
     echo -e "${YELLOW}⚠️  Starting Docker containers...${NC}"
-    docker-compose up -d
+    docker compose up -d
     echo "⏳ Waiting for services to be ready..."
     sleep 5
 else

@@ -18,11 +18,14 @@ type ContentPlan struct {
 	ContentThemes  datatypes.JSON `gorm:"type:jsonb" json:"content_themes"` // ["product_highlights", "brand_story"]
 	TargetAudience string         `json:"target_audience"`
 	PostingTimes   datatypes.JSON `gorm:"type:jsonb" json:"posting_times"` // ["10:00", "15:00"]
-	Duration       string         `json:"duration"`                        // "7_days", "1_month", "3_months", "6_months"
+	Duration       string         `json:"duration"`                        // "3_days", "7_days", "1_month", "3_months", "6_months"
 	PostsCount     int            `json:"posts_count"`
 	StartDate      time.Time      `json:"start_date"`
 	EndDate        time.Time      `json:"end_date"`
 	ContentMix     datatypes.JSON `gorm:"type:jsonb" json:"content_mix,omitempty"` // {"product_highlights": 12, "tips": 8}
+	
+	// Selected products for content generation
+	SelectedProductIDs datatypes.JSON `gorm:"type:jsonb" json:"selected_product_ids,omitempty"` // Array of product UUIDs to feature
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
 
@@ -59,6 +62,8 @@ func (cp *ContentPlan) BeforeCreate(tx *gorm.DB) error {
 // DurationToDays converts duration string to number of days
 func (cp *ContentPlan) DurationToDays() int {
 	switch cp.Duration {
+	case "3_days":
+		return 3
 	case "7_days":
 		return 7
 	case "1_month":

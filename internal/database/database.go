@@ -31,6 +31,8 @@ func Connect(databaseURL string, env string) error {
 		NowFunc: func() time.Time {
 			return time.Now().UTC()
 		},
+		// Disable foreign key constraints during migration to avoid ordering issues
+		DisableForeignKeyConstraintWhenMigrating: true,
 	}
 
 	// Set log level if not production
@@ -88,7 +90,8 @@ func Migrate() error {
 		&models.DeviceToken{},
 		&models.Notification{},
 		&models.NotificationPreference{},
-		&models.InstantPostSession{}, // Instant post (quick AI content generation)
+		&models.InstantPostSession{},       // Instant post (quick AI content generation)
+		&models.ContentPlanPricing{},       // Content plan pricing (LAK, THB, USD)
 	)
 
 	if err != nil {

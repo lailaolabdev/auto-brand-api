@@ -38,6 +38,11 @@ func main() {
 		log.Fatalf("❌ Failed to run migrations: %v", err)
 	}
 
+	// Seed default pricing (idempotent - adds missing entries)
+	if err := handlers.SeedDefaultPricing(database.GetDB()); err != nil {
+		log.Printf("⚠️ Failed to seed pricing: %v", err)
+	}
+
 	// Initialize Redis
 	if err := services.InitRedis(cfg.RedisURL); err != nil {
 		log.Fatalf("❌ Failed to connect to Redis: %v", err)

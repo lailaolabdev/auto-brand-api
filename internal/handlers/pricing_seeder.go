@@ -14,6 +14,11 @@ func SeedDefaultPricing(db *gorm.DB) error {
 
 	// Define default pricing
 	defaultPricing := []models.ContentPlanPricing{
+		// === 1 Day (QUICK TEST - FREE) ===
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "light", PostsPerDay: 1, FrequencyName: "Light", Price: 0, Currency: models.CurrencyLAK, IsFreeTriel: true, SortOrder: 0},
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "medium", PostsPerDay: 2, FrequencyName: "Medium", Price: 0, Currency: models.CurrencyLAK, IsFreeTriel: true, SortOrder: 0},
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "heavy", PostsPerDay: 3, FrequencyName: "Heavy", Price: 0, Currency: models.CurrencyLAK, IsFreeTriel: true, SortOrder: 0},
+
 		// === 3 Days (FREE TRIAL) ===
 		{DurationID: "3_days", DurationDays: 3, DurationName: "3 Days", FrequencyID: "light", PostsPerDay: 1, FrequencyName: "Light", Price: 0, Currency: models.CurrencyLAK, IsFreeTriel: true, SortOrder: 1},
 		{DurationID: "3_days", DurationDays: 3, DurationName: "3 Days", FrequencyID: "medium", PostsPerDay: 2, FrequencyName: "Medium", Price: 0, Currency: models.CurrencyLAK, IsFreeTriel: true, SortOrder: 1},
@@ -72,6 +77,11 @@ func SeedTHBPricing(db *gorm.DB) error {
 	log.Println("📦 [PRICING] Seeding THB pricing data...")
 
 	thbPricing := []models.ContentPlanPricing{
+		// 1 Day (QUICK TEST - FREE)
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "light", PostsPerDay: 1, FrequencyName: "Light", Price: 0, Currency: models.CurrencyTHB, IsFreeTriel: true, SortOrder: 0},
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "medium", PostsPerDay: 2, FrequencyName: "Medium", Price: 0, Currency: models.CurrencyTHB, IsFreeTriel: true, SortOrder: 0},
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "heavy", PostsPerDay: 3, FrequencyName: "Heavy", Price: 0, Currency: models.CurrencyTHB, IsFreeTriel: true, SortOrder: 0},
+
 		// 3 Days (FREE)
 		{DurationID: "3_days", DurationDays: 3, DurationName: "3 Days", FrequencyID: "light", PostsPerDay: 1, FrequencyName: "Light", Price: 0, Currency: models.CurrencyTHB, IsFreeTriel: true, SortOrder: 1},
 		{DurationID: "3_days", DurationDays: 3, DurationName: "3 Days", FrequencyID: "medium", PostsPerDay: 2, FrequencyName: "Medium", Price: 0, Currency: models.CurrencyTHB, IsFreeTriel: true, SortOrder: 1},
@@ -109,6 +119,11 @@ func SeedUSDPricing(db *gorm.DB) error {
 	log.Println("📦 [PRICING] Seeding USD pricing data...")
 
 	usdPricing := []models.ContentPlanPricing{
+		// 1 Day (QUICK TEST - FREE)
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "light", PostsPerDay: 1, FrequencyName: "Light", Price: 0, Currency: models.CurrencyUSD, IsFreeTriel: true, SortOrder: 0},
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "medium", PostsPerDay: 2, FrequencyName: "Medium", Price: 0, Currency: models.CurrencyUSD, IsFreeTriel: true, SortOrder: 0},
+		{DurationID: "1_day", DurationDays: 1, DurationName: "1 Day", FrequencyID: "heavy", PostsPerDay: 3, FrequencyName: "Heavy", Price: 0, Currency: models.CurrencyUSD, IsFreeTriel: true, SortOrder: 0},
+
 		// 3 Days (FREE)
 		{DurationID: "3_days", DurationDays: 3, DurationName: "3 Days", FrequencyID: "light", PostsPerDay: 1, FrequencyName: "Light", Price: 0, Currency: models.CurrencyUSD, IsFreeTriel: true, SortOrder: 1},
 		{DurationID: "3_days", DurationDays: 3, DurationName: "3 Days", FrequencyID: "medium", PostsPerDay: 2, FrequencyName: "Medium", Price: 0, Currency: models.CurrencyUSD, IsFreeTriel: true, SortOrder: 1},

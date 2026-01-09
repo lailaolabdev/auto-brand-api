@@ -82,11 +82,11 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 
 	// Validate duration
 	validDurations := map[string]bool{
-		"3_days": true, "7_days": true, "1_month": true, "3_months": true, "6_months": true,
+		"1_day": true, "3_days": true, "7_days": true, "1_month": true, "3_months": true, "6_months": true,
 	}
 	if !validDurations[req.Duration] {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid duration. Must be one of: 3_days, 7_days, 1_month, 3_months, 6_months",
+			"error": "Invalid duration. Must be one of: 1_day, 3_days, 7_days, 1_month, 3_months, 6_months",
 		})
 	}
 
@@ -671,6 +671,8 @@ func (h *ContentPlanHandler) DuplicatePlan(c *fiber.Ctx) error {
 func calculateNewEndDate(duration string) time.Time {
 	startDate := time.Now().UTC()
 	switch duration {
+	case "1_day":
+		return startDate.Add(23*time.Hour + 59*time.Minute + 59*time.Second) // Same day, end of day
 	case "3_days":
 		return startDate.AddDate(0, 0, 2).Add(23*time.Hour + 59*time.Minute + 59*time.Second)
 	case "7_days":

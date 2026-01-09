@@ -62,6 +62,8 @@ func (cp *ContentPlan) BeforeCreate(tx *gorm.DB) error {
 // DurationToDays converts duration string to number of days
 func (cp *ContentPlan) DurationToDays() int {
 	switch cp.Duration {
+	case "1_day":
+		return 1
 	case "3_days":
 		return 3
 	case "7_days":

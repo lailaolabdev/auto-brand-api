@@ -17,11 +17,15 @@ import (
 )
 
 // PostHandler handles post-related requests
-type PostHandler struct{}
+type PostHandler struct {
+	aiService *services.AIService
+}
 
 // NewPostHandler creates a new post handler
-func NewPostHandler() *PostHandler {
-	return &PostHandler{}
+func NewPostHandler(aiService *services.AIService) *PostHandler {
+	return &PostHandler{
+		aiService: aiService,
+	}
 }
 
 // CreatePostRequest represents the request to create a post
@@ -376,6 +380,8 @@ func (h *PostHandler) UpdatePost(c *fiber.Ctx) error {
 
 // ApprovePost approves a draft post
 func (h *PostHandler) ApprovePost(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] ApprovePost - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
 		return err
@@ -407,28 +413,66 @@ func (h *PostHandler) ApprovePost(c *fiber.Ctx) error {
 		})
 	}
 
-	if post.Status != "draft" {
+	// Check if already approved
+	if post.ApprovalStatus == models.ApprovalStatusApproved {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Only draft posts can be approved",
+			"error": "Post is already approved",
 		})
 	}
 
-	// Update status to approved
-	if err := db.Model(&post).Update("status", "approved").Error; err != nil {
+	// Check if being regenerated
+	if post.ApprovalStatus == models.ApprovalStatusRegenerating {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Post is currently being regenerated. Please wait.",
+		})
+	}
+
+	// Update status to approved (both approval_status and status)
+	now := time.Now().UTC()
+	if err := db.Model(&post).Updates(map[string]interface{}{
+		"status":          "approved",
+		"approval_status": models.ApprovalStatusApproved,
+		"approved_at":     now,
+	}).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to approve post",
 		})
 	}
 
+	log.Printf("✅ [POST] ApprovePost - Post %s approved", postID)
+
+	// Check if all posts in the plan are approved
+	allApproved := false
+	if post.ContentPlanID != nil {
+		var pendingCount int64
+		db.Model(&models.Post{}).
+			Where("content_plan_id = ? AND approval_status != ?", post.ContentPlanID, models.ApprovalStatusApproved).
+			Count(&pendingCount)
+		allApproved = pendingCount == 0
+	}
+
 	// Reload with relationships
 	db.Preload("Brand").First(&post, post.ID)
 
-	// Return post directly (REST standard)
-	return c.JSON(post)
+	return c.JSON(fiber.Map{
+		"success":      true,
+		"message":      "Post approved successfully",
+		"post":         post,
+		"all_approved": allApproved,
+	})
 }
 
-// RegeneratePost regenerates AI content for a post
+// RegeneratePostRequest represents the request to regenerate a post with feedback
+type RegeneratePostRequest struct {
+	Feedback        string `json:"feedback"`
+	RegenerateText  bool   `json:"regenerate_text"`
+	RegenerateImage bool   `json:"regenerate_image"`
+}
+
+// RegeneratePost regenerates AI content for a post based on user feedback
 func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] RegeneratePost - Request received")
+
 	userID, err := middleware.GetUserID(c)
 	if err != nil {
 		return err
@@ -448,9 +492,162 @@ func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
 		})
 	}
 
+	// Parse request body
+	var req RegeneratePostRequest
+	if err := c.BodyParser(&req); err != nil {
+		// If no body, default to regenerating text
+		req.RegenerateText = true
+	}
+
+	// Require feedback
+	if req.Feedback == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Feedback is required to regenerate content",
+		})
+	}
+
+	// Default to regenerating text if nothing specified
+	if !req.RegenerateText && !req.RegenerateImage {
+		req.RegenerateText = true
+	}
+
 	db := database.GetDB()
 
-	// Find post and verify ownership
+	// Find post with brand (needed for AI context)
+	var post models.Post
+	if err := db.Preload("Brand").
+		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Check if being regenerated
+	if post.ApprovalStatus == models.ApprovalStatusRegenerating {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Post is already being regenerated. Please wait.",
+		})
+	}
+
+	// Check if already approved
+	if post.ApprovalStatus == models.ApprovalStatusApproved {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Cannot regenerate an approved post",
+		})
+	}
+
+	// Store previous content for history
+	previousCaption := post.Caption
+	previousImageURL := post.ImageURL
+
+	// Mark as regenerating
+	if err := db.Model(&post).Updates(map[string]interface{}{
+		"approval_status": models.ApprovalStatusRegenerating,
+		"last_feedback":   req.Feedback,
+	}).Error; err != nil {
+		log.Printf("🔴 [POST] Failed to mark post as regenerating: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to start regeneration",
+		})
+	}
+
+	log.Printf("🔄 [POST] Regenerating post %s with feedback: %s", postID, req.Feedback)
+
+	// Regenerate content with AI
+	ctx := context.Background()
+	newCaption := post.Caption
+	newImageURL := post.ImageURL
+
+	if req.RegenerateText && h.aiService != nil {
+		regeneratedCaption, err := h.aiService.RegenerateCaption(ctx, &services.RegenerateCaptionRequest{
+			Brand:           &post.Brand,
+			OriginalCaption: post.Caption,
+			Feedback:        req.Feedback,
+			Theme:           post.Theme,
+			Platform:        post.PlatformTarget,
+		})
+		if err != nil {
+			log.Printf("🔴 [POST] AI regeneration failed: %v", err)
+			// Revert status on failure
+			db.Model(&post).Update("approval_status", models.ApprovalStatusPending)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+				"error": "AI regeneration failed. Please try again.",
+			})
+		}
+		newCaption = regeneratedCaption
+	}
+
+	// TODO: Implement image regeneration if req.RegenerateImage
+	if req.RegenerateImage {
+		log.Printf("⚠️ [POST] Image regeneration not yet implemented")
+	}
+
+	// Save regeneration history
+	regeneration := models.PostRegeneration{
+		PostID:           post.ID,
+		Feedback:         req.Feedback,
+		PreviousCaption:  previousCaption,
+		PreviousImageURL: previousImageURL,
+		NewCaption:       newCaption,
+		NewImageURL:      newImageURL,
+		RegenerateText:   req.RegenerateText,
+		RegenerateImage:  req.RegenerateImage,
+	}
+	if err := db.Create(&regeneration).Error; err != nil {
+		log.Printf("⚠️ [POST] Failed to save regeneration history: %v", err)
+	}
+
+	// Update post with new content
+	if err := db.Model(&post).Updates(map[string]interface{}{
+		"caption":          newCaption,
+		"image_url":        newImageURL,
+		"approval_status":  models.ApprovalStatusPending,
+		"regenerate_count": post.RegenerateCount + 1,
+	}).Error; err != nil {
+		log.Printf("🔴 [POST] Failed to update post: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to save regenerated content",
+		})
+	}
+
+	// Reload post
+	db.Preload("Brand").First(&post, postUUID)
+
+	log.Printf("✅ [POST] Post %s regenerated successfully (version %d)", postID, post.RegenerateCount)
+
+	return c.JSON(fiber.Map{
+		"success": true,
+		"message": fmt.Sprintf("Content regenerated successfully (version %d)", post.RegenerateCount),
+		"post":    post,
+		"changes": fiber.Map{
+			"text_changed":  req.RegenerateText,
+			"image_changed": req.RegenerateImage,
+		},
+	})
+}
+
+// GetRegenerationHistory returns the regeneration history for a post
+func (h *PostHandler) GetRegenerationHistory(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] GetRegenerationHistory - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify ownership
 	var post models.Post
 	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
 		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
@@ -460,20 +657,20 @@ func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
 		})
 	}
 
-	// Can only regenerate draft posts
-	if post.Status != "draft" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Only draft posts can be regenerated",
+	// Get history
+	var history []models.PostRegeneration
+	if err := db.Where("post_id = ?", postUUID).
+		Order("created_at DESC").
+		Find(&history).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to fetch history",
 		})
 	}
 
-	// TODO: Trigger AI regeneration job
-	// For now, just return success message
-	// In production, this would queue an AI job to regenerate content
-
 	return c.JSON(fiber.Map{
-		"message": "Post regeneration queued. AI will generate new content shortly.",
-		"post":    post,
+		"post_id":          postID,
+		"regenerate_count": post.RegenerateCount,
+		"history":          history,
 	})
 }
 

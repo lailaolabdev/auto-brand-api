@@ -81,6 +81,7 @@ func Migrate() error {
 		&models.SocialConnection{},
 		&models.ContentPlan{},
 		&models.Post{},
+		&models.PostRegeneration{},         // Post regeneration history (user feedback loop)
 		&models.PaymentTx{},
 		&models.Conversation{},
 		&models.ConversationMessage{},

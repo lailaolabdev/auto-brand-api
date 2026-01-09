@@ -9,6 +9,14 @@ import (
 	"gorm.io/gorm"
 )
 
+// ApprovalStatus constants
+const (
+	ApprovalStatusPending      = "pending"
+	ApprovalStatusApproved     = "approved"
+	ApprovalStatusRejected     = "rejected"
+	ApprovalStatusRegenerating = "regenerating"
+)
+
 // Post represents a social media post (draft, approved, or posted)
 type Post struct {
 	ID             uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
@@ -30,9 +38,43 @@ type Post struct {
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
 
+	// Approval & Regeneration fields
+	ApprovalStatus  string     `gorm:"default:'pending'" json:"approval_status"`   // pending, approved, rejected, regenerating
+	ApprovedAt      *time.Time `json:"approved_at,omitempty"`                      // When user approved this post
+	RegenerateCount int        `gorm:"default:0" json:"regenerate_count"`          // How many times this post was regenerated
+	LastFeedback    *string    `gorm:"type:text" json:"last_feedback,omitempty"`   // User's last feedback for regeneration
+
 	// Relationships
-	Brand       BrandProfile `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"brand,omitempty"`
-	ContentPlan *ContentPlan `gorm:"foreignKey:ContentPlanID" json:"content_plan,omitempty"`
+	Brand         BrandProfile        `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"brand,omitempty"`
+	ContentPlan   *ContentPlan        `gorm:"foreignKey:ContentPlanID" json:"content_plan,omitempty"`
+	Regenerations []PostRegeneration  `gorm:"foreignKey:PostID" json:"regenerations,omitempty"`
+}
+
+// PostRegeneration tracks the history of post regenerations
+type PostRegeneration struct {
+	ID               uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
+	PostID           uuid.UUID  `gorm:"type:uuid;not null;index" json:"post_id"`
+	Feedback         string     `gorm:"type:text;not null" json:"feedback"`           // User's feedback/request
+	PreviousCaption  string     `gorm:"type:text" json:"previous_caption"`            // Caption before regeneration
+	PreviousImageURL string     `json:"previous_image_url"`                           // Image URL before regeneration
+	NewCaption       string     `gorm:"type:text" json:"new_caption"`                 // Caption after regeneration
+	NewImageURL      string     `json:"new_image_url"`                                // Image URL after regeneration
+	RegenerateText   bool       `gorm:"default:true" json:"regenerate_text"`          // Whether text was regenerated
+	RegenerateImage  bool       `gorm:"default:false" json:"regenerate_image"`        // Whether image was regenerated
+	RegeneratedAt    time.Time  `json:"regenerated_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+
+	// Relationships
+	Post Post `gorm:"foreignKey:PostID;constraint:OnDelete:CASCADE" json:"post,omitempty"`
+}
+
+// BeforeCreate hook for PostRegeneration
+func (pr *PostRegeneration) BeforeCreate(tx *gorm.DB) error {
+	if pr.ID == uuid.Nil {
+		pr.ID = uuid.New()
+	}
+	pr.RegeneratedAt = time.Now().UTC()
+	return nil
 }
 
 // BeforeCreate hook to generate UUID
@@ -102,4 +144,47 @@ func (p *Post) CanRetry() bool {
 // IncrementRetry increments retry count
 func (p *Post) IncrementRetry(db *gorm.DB) error {
 	return db.Model(p).UpdateColumn("retry_count", p.RetryCount+1).Error
+}
+
+// Approve marks the post as approved by the user
+func (p *Post) Approve(db *gorm.DB) error {
+	now := time.Now().UTC()
+	return db.Model(p).Updates(map[string]interface{}{
+		"approval_status": ApprovalStatusApproved,
+		"approved_at":     now,
+		"status":          "approved", // Also update main status
+	}).Error
+}
+
+// MarkAsRegenerating marks the post as currently being regenerated
+func (p *Post) MarkAsRegenerating(db *gorm.DB, feedback string) error {
+	return db.Model(p).Updates(map[string]interface{}{
+		"approval_status": ApprovalStatusRegenerating,
+		"last_feedback":   feedback,
+	}).Error
+}
+
+// UpdateAfterRegeneration updates post content after AI regeneration
+func (p *Post) UpdateAfterRegeneration(db *gorm.DB, newCaption, newImageURL string) error {
+	return db.Model(p).Updates(map[string]interface{}{
+		"caption":          newCaption,
+		"image_url":        newImageURL,
+		"approval_status":  ApprovalStatusPending,
+		"regenerate_count": p.RegenerateCount + 1,
+	}).Error
+}
+
+// IsPendingApproval returns true if post needs user approval
+func (p *Post) IsPendingApproval() bool {
+	return p.ApprovalStatus == ApprovalStatusPending
+}
+
+// IsApproved returns true if user has approved this post
+func (p *Post) IsApproved() bool {
+	return p.ApprovalStatus == ApprovalStatusApproved
+}
+
+// IsRegenerating returns true if post is being regenerated
+func (p *Post) IsRegenerating() bool {
+	return p.ApprovalStatus == ApprovalStatusRegenerating
 }

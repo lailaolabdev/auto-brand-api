@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/digital-artisan/auto-brand-api/internal/models"
@@ -327,4 +328,107 @@ func (s *AIService) GenerateMultipleContent(ctx context.Context, req *ContentGen
 	log.Printf("✨ [AI] Generated %d pieces of content successfully", len(contents))
 
 	return contents, nil
+}
+
+// RegenerateCaptionRequest contains the data needed to regenerate a caption
+type RegenerateCaptionRequest struct {
+	Brand           *models.BrandProfile
+	OriginalCaption string
+	Feedback        string
+	Theme           string
+	Platform        string
+}
+
+// RegenerateCaption regenerates a caption based on user feedback
+func (s *AIService) RegenerateCaption(ctx context.Context, req *RegenerateCaptionRequest) (string, error) {
+	if s.geminiClient == nil {
+		return "", fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
+	}
+
+	log.Printf("🔄 [AI] Regenerating caption with feedback: %s", req.Feedback)
+
+	// Build regeneration prompt
+	prompt := s.buildRegenerationPrompt(req)
+
+	// Use Gemini Flash model
+	model := s.geminiClient.GenerativeModel("gemini-2.5-flash")
+	model.SetTemperature(0.8)
+	model.SetTopK(40)
+	model.SetTopP(0.95)
+
+	resp, err := model.GenerateContent(ctx, genai.Text(prompt))
+	if err != nil {
+		log.Printf("🔴 [AI] Regeneration error: %v", err)
+		return "", fmt.Errorf("AI regeneration failed: %w", err)
+	}
+
+	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
+		return "", fmt.Errorf("AI returned empty response")
+	}
+
+	// Extract the regenerated caption
+	newCaption := ""
+	for _, part := range resp.Candidates[0].Content.Parts {
+		if text, ok := part.(genai.Text); ok {
+			newCaption += string(text)
+		}
+	}
+
+	// Clean up the caption
+	newCaption = strings.TrimSpace(newCaption)
+	newCaption = strings.Trim(newCaption, "\"")
+
+	log.Printf("✨ [AI] Regenerated caption successfully")
+
+	return newCaption, nil
+}
+
+// buildRegenerationPrompt builds the prompt for caption regeneration
+func (s *AIService) buildRegenerationPrompt(req *RegenerateCaptionRequest) string {
+	brandContext := ""
+	if req.Brand != nil {
+		brandContext = fmt.Sprintf(`
+Brand Information:
+- Name: %s
+- Industry: %s
+- Tone of Voice: %s
+`, req.Brand.Name, req.Brand.Industry, req.Brand.Tone)
+	}
+
+	platformGuidelines := ""
+	switch req.Platform {
+	case "instagram":
+		platformGuidelines = "Keep it engaging with emojis, use line breaks for readability, max 2200 characters."
+	case "facebook":
+		platformGuidelines = "Can be longer form, conversational tone, encourage engagement."
+	case "tiktok":
+		platformGuidelines = "Short, punchy, use trending phrases, max 150 characters."
+	default:
+		platformGuidelines = "Keep it engaging and platform-appropriate."
+	}
+
+	prompt := fmt.Sprintf(`You are a social media content expert. A user wants you to improve their post caption.
+
+%s
+
+Content Theme: %s
+Platform: %s
+Platform Guidelines: %s
+
+ORIGINAL CAPTION:
+"%s"
+
+USER FEEDBACK (what they want changed):
+"%s"
+
+Based on the user's feedback, generate an improved caption. 
+- Address the user's specific feedback
+- Maintain the same general theme and message
+- Keep the brand's tone of voice
+- Follow platform best practices
+
+IMPORTANT: Return ONLY the new caption text, nothing else. No explanations or prefixes.
+`, brandContext, req.Theme, req.Platform, platformGuidelines, req.OriginalCaption, req.Feedback)
+
+	return prompt
 }

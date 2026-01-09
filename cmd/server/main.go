@@ -331,7 +331,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brandHandler := handlers.NewBrandHandler(s3Service) // S3 for logo uploads
 	productHandler := handlers.NewProductHandler()
 	categoryHandler := handlers.NewCategoryHandler() // Product categories (multi-level)
-	postHandler := handlers.NewPostHandler()
+	postHandler := handlers.NewPostHandler(aiService)
 	socialHandler := handlers.NewSocialHandler(
 		cfg.JWTSecret, // Encryption key for tokens
 		facebookService,
@@ -540,8 +540,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Put("/:id", postHandler.UpdatePost)
 	posts.Patch("/:id/approve", postHandler.ApprovePost)
 	posts.Post("/:id/regenerate", postHandler.RegeneratePost)
-	posts.Post("/:id/publish-now", postHandler.PublishNow) // NEW: Immediate posting
-	posts.Post("/:id/retry", postHandler.RetryFailedPost)  // NEW: Retry failed post
+	posts.Get("/:id/regeneration-history", postHandler.GetRegenerationHistory) // Get regeneration history
+	posts.Post("/:id/publish-now", postHandler.PublishNow)                     // NEW: Immediate posting
+	posts.Post("/:id/retry", postHandler.RetryFailedPost)                      // NEW: Retry failed post
 	posts.Delete("/:id", postHandler.DeletePost)
 
 	// Instant post session management endpoints

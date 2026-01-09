@@ -18,12 +18,14 @@ import (
 // ContentPlanHandler handles content plan operations
 type ContentPlanHandler struct {
 	strategyService *services.ContentStrategyService
+	queueService    *services.ContentPlanQueueService
 }
 
 // NewContentPlanHandler creates a new content plan handler
 func NewContentPlanHandler(strategyService *services.ContentStrategyService) *ContentPlanHandler {
 	return &ContentPlanHandler{
 		strategyService: strategyService,
+		queueService:    services.NewContentPlanQueueService(),
 	}
 }
 
@@ -138,9 +140,18 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 		})
 	}
 
+	// 📥 Queue job to Redis for immediate processing by worker
+	ctx := c.Context()
+	if err := h.queueService.Enqueue(ctx, plan.ID, brandUUID, userID, req.PostsCount); err != nil {
+		log.Printf("⚠️ [CONTENT_PLAN] CreateContentPlan - Failed to enqueue job: %v (plan will be picked up by DB polling)", err)
+		// Don't fail - plan is created, worker can poll DB as fallback
+	} else {
+		log.Printf("📥 [CONTENT_PLAN] CreateContentPlan - Job queued to Redis for plan %s", plan.ID)
+	}
+
 	log.Printf("✅ [CONTENT_PLAN] CreateContentPlan - Plan %s queued (status: queued)", plan.ID)
 	log.Printf("📊 [CONTENT_PLAN] CreateContentPlan - Estimated duration: %d seconds for %d posts", estimatedDuration, req.PostsCount)
-	log.Printf("🔄 [CONTENT_PLAN] Background worker will process this plan")
+	log.Printf("🔄 [CONTENT_PLAN] Redis worker will process this plan immediately")
 
 	// ✅ Return 202 Accepted immediately (don't wait for generation!)
 	// Background worker will pick this up and process it

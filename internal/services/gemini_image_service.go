@@ -796,10 +796,19 @@ func (s *GeminiImageService) uploadToS3(imageBytes []byte, mimeType string) (str
 	return url, nil
 }
 
-// generateFallbackImage generates a fallback placeholder image
-func (s *GeminiImageService) generateFallbackImage(prompt string) (*GeneratedImage, error) {
-	log.Println("🔄 [GEMINI_IMAGE] Using fallback placeholder image...")
+// ErrImageGenerationFailed is returned when AI image generation fails and a fallback is used
+var ErrImageGenerationFailed = fmt.Errorf("AI image generation failed")
 
+// FallbackImageResult represents a fallback image with its source
+type FallbackImageResult struct {
+	ImageURL string
+	MimeType string
+	Source   string // "placeholder", "product_image", "brand_logo"
+	Reason   string
+}
+
+// GetFallbackImage returns a fallback placeholder image URL (for caller to use)
+func (s *GeminiImageService) GetFallbackImage(prompt string) *FallbackImageResult {
 	promptHash := hashString(prompt)
 	colors := []string{"4A90E2", "E24A90", "90E24A", "E2904A", "904AE2", "4AE290", "E2E24A", "4AE2E2"}
 	color := colors[promptHash%len(colors)]
@@ -809,12 +818,19 @@ func (s *GeminiImageService) generateFallbackImage(prompt string) (*GeneratedIma
 		color,
 	)
 
-	return &GeneratedImage{
-		ImageURL:    placeholderURL,
-		MimeType:    "image/png",
-		Prompt:      prompt,
-		GeneratedAt: time.Now(),
-	}, nil
+	return &FallbackImageResult{
+		ImageURL: placeholderURL,
+		MimeType: "image/png",
+		Source:   "placeholder",
+		Reason:   "AI quota exceeded or service unavailable",
+	}
+}
+
+// generateFallbackImage is DEPRECATED - now returns an error instead of silently succeeding
+// This ensures callers properly handle the fallback case
+func (s *GeminiImageService) generateFallbackImage(prompt string) (*GeneratedImage, error) {
+	log.Println("🔄 [GEMINI_IMAGE] Image generation failed - returning error for proper handling")
+	return nil, ErrImageGenerationFailed
 }
 
 // RegenerateImage regenerates an image with feedback

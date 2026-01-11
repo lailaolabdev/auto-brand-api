@@ -22,8 +22,10 @@ type BrandSetupStatus struct {
 	HasProducts     bool `json:"has_products"`
 	ProductCount    int  `json:"product_count"`
 	HasLogo         bool `json:"has_logo"`
-	HasBrandImages  bool `json:"has_brand_images"` // Future: for brand person/mascot images
-	IsComplete      bool `json:"is_complete"`      // All required items present
+	HasHostImages   bool `json:"has_host_images"`   // Host/presenter images for AI content
+	HostImageCount  int  `json:"host_image_count"`
+	HasBrandImages  bool `json:"has_brand_images"`  // Alias for HasHostImages
+	IsComplete      bool `json:"is_complete"`       // All required items present
 	
 	// Detailed info for products
 	Products []ProductSummary `json:"products,omitempty"`
@@ -88,6 +90,13 @@ func (h *BrandSetupHandler) GetSetupStatus(c *fiber.Ctx) error {
 		// Continue even if products fetch fails
 	}
 
+	// Get host images count for this brand
+	var hostImageCount int64
+	if err := db.Model(&models.HostImage{}).Where("brand_id = ? AND is_active = true", brandID).Count(&hostImageCount).Error; err != nil {
+		log.Printf("⚠️ [BRAND SETUP] GetSetupStatus - Failed to count host images: %v", err)
+		// Continue even if host image count fails
+	}
+
 	// Build product summaries
 	productSummaries := make([]ProductSummary, len(products))
 	for i, p := range products {
@@ -106,11 +115,14 @@ func (h *BrandSetupHandler) GetSetupStatus(c *fiber.Ctx) error {
 	}
 
 	// Build status response
+	hasHostImages := hostImageCount > 0
 	status := BrandSetupStatus{
 		HasProducts:    len(products) > 0,
 		ProductCount:   len(products),
 		HasLogo:        brand.LogoURL != "",
-		HasBrandImages: false, // Future feature - brand person/mascot images
+		HasHostImages:  hasHostImages,
+		HostImageCount: int(hostImageCount),
+		HasBrandImages: hasHostImages, // Alias for backwards compatibility
 		IsComplete:     len(products) > 0, // Consider complete if has products
 		Products:       productSummaries,
 	}

@@ -93,6 +93,8 @@ func Migrate() error {
 		&models.NotificationPreference{},
 		&models.InstantPostSession{},       // Instant post (quick AI content generation)
 		&models.ContentPlanPricing{},       // Content plan pricing (LAK, THB, USD)
+		&models.PromptTemplate{},           // AI prompt templates (Lao-focused)
+		&models.HostImage{},                // Brand presenter/host images
 	)
 
 	if err != nil {

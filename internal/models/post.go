@@ -17,6 +17,23 @@ const (
 	ApprovalStatusRegenerating = "regenerating"
 )
 
+// Generation Status constants (for partial success tracking)
+const (
+	GenerationStatusPending  = "pending"
+	GenerationStatusSuccess  = "success"
+	GenerationStatusFailed   = "failed"
+	GenerationStatusFallback = "fallback" // Image only: using fallback image
+)
+
+// Image Source constants
+const (
+	ImageSourceAIGenerated  = "ai_generated"
+	ImageSourceFallback     = "fallback"      // Placeholder image
+	ImageSourceUserUploaded = "user_uploaded" // User uploaded their own
+	ImageSourceProductImage = "product_image" // Using existing product image
+	ImageSourceBrandLogo    = "brand_logo"    // Using brand logo
+)
+
 // Post represents a social media post (draft, approved, or posted)
 type Post struct {
 	ID             uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
@@ -43,6 +60,13 @@ type Post struct {
 	ApprovedAt      *time.Time `json:"approved_at,omitempty"`                      // When user approved this post
 	RegenerateCount int        `gorm:"default:0" json:"regenerate_count"`          // How many times this post was regenerated
 	LastFeedback    *string    `gorm:"type:text" json:"last_feedback,omitempty"`   // User's last feedback for regeneration
+
+	// Partial Success Tracking (Industry Standard)
+	// Tracks individual success/failure of caption and image generation
+	CaptionStatus   string     `gorm:"default:'pending'" json:"caption_status"`    // pending, success, failed
+	ImageStatus     string     `gorm:"default:'pending'" json:"image_status"`      // pending, success, failed, fallback
+	ImageSource     string     `gorm:"default:''" json:"image_source"`             // ai_generated, fallback, user_uploaded, product_image
+	ImageFailReason *string    `gorm:"type:text" json:"image_fail_reason,omitempty"` // Reason if image generation failed
 
 	// Relationships
 	Brand         BrandProfile        `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"brand,omitempty"`

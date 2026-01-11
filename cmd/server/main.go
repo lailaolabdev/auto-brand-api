@@ -43,6 +43,9 @@ func main() {
 		log.Printf("⚠️ Failed to seed pricing: %v", err)
 	}
 
+	// Seed default Lao prompt templates (idempotent)
+	handlers.SeedPromptTemplates(database.GetDB())
+
 	// Initialize Redis
 	if err := services.InitRedis(cfg.RedisURL); err != nil {
 		log.Fatalf("❌ Failed to connect to Redis: %v", err)
@@ -63,8 +66,14 @@ func main() {
 	// Initialize SMS service
 	smsService := services.NewSMSService(cfg.SMSAPIKey)
 
-	// Initialize AI service
-	aiService, err := services.NewAIService(cfg.GeminiAPIKey)
+	// ======================================================
+	// Initialize AI Services (Development vs Production)
+	// ======================================================
+	// AI_PROVIDER: "gemini" (simple API key, development) or "vertex" (service account, production)
+	log.Printf("🤖 AI Provider: %s", cfg.AIProvider)
+
+	// Initialize AI service (text generation using configured model)
+	aiService, err := services.NewAIService(cfg.GeminiAPIKey, cfg.GeminiModel)
 	if err != nil {
 		log.Printf("⚠️ AI service initialization failed: %v", err)
 	}
@@ -73,6 +82,38 @@ func main() {
 			aiService.Close()
 		}
 	}()
+
+	// Initialize image generation service based on provider
+	var geminiImageService *services.GeminiImageService
+	var vertexAIService *services.VertexAIService
+
+	if cfg.AIProvider == "vertex" {
+		// Production: Use Vertex AI with service account authentication
+		log.Println("🚀 Using Vertex AI for PRODUCTION")
+		vertexConfig := &services.VertexAIConfig{
+			ProjectID:  cfg.VertexProjectID,
+			Location:   cfg.VertexLocation,
+			TextModel:  cfg.VertexTextModel,
+			ImageModel: cfg.VertexImageModel,
+		}
+		vertexAIService, err = services.NewVertexAIService(vertexConfig, s3Service)
+		if err != nil {
+			log.Printf("⚠️ Vertex AI initialization failed: %v (falling back to Gemini API)", err)
+			// Fallback to Gemini API
+			geminiImageService = services.NewGeminiImageService(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiImageModel, s3Service)
+		}
+	} else {
+		// Development: Use simple Gemini API with API key
+		log.Println("🔧 Using Gemini API for DEVELOPMENT")
+		geminiImageService = services.NewGeminiImageService(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiImageModel, s3Service)
+	}
+
+	// Log active image service
+	if vertexAIService != nil && vertexAIService.IsConfigured() {
+		log.Printf("✅ Image generation: Vertex AI (Imagen 3) - Production Ready")
+	} else if geminiImageService != nil {
+		log.Printf("✅ Image generation: Gemini API - Development Mode")
+	}
 
 	// Initialize Facebook service
 	facebookService := services.NewFacebookService(
@@ -196,11 +237,12 @@ func main() {
 
 	// 🔄 Content Plan Worker (Redis-based queue)
 	// Uses Redis queue for instant job pickup with WebSocket progress updates
+	// Uses Gemini 2.0 Flash (Nano Banana) for image generation
 	// Production note: For high-scale, deploy workers as separate services
-	contentPlanWorker := jobs.NewContentPlanWorker(strategyService, aiService, notificationService)
+	contentPlanWorker := jobs.NewContentPlanWorker(strategyService, aiService, geminiImageService, notificationService, s3Service)
 	contentPlanWorker.Start()
 	defer contentPlanWorker.Stop()
-	log.Println("✅ Content plan background worker started (Redis queue + WebSocket progress)")
+	log.Println("✅ Content plan background worker started (Redis queue + Gemini image generation)")
 
 	// Initialize Fiber app
 	app := fiber.New(fiber.Config{
@@ -251,7 +293,7 @@ func main() {
 	wsHandler := handlers.NewWebSocketHandler(cfg.JWTSecret)
 
 	// Routes
-	setupRoutes(app, cfg, s3Service, smsService, aiService, strategyService, scheduler, facebookService, tiktokService, webhookQueueService, phapayService, notificationService, notificationQueueService, wsHandler, instantPostService)
+	setupRoutes(app, cfg, s3Service, smsService, aiService, geminiImageService, strategyService, scheduler, facebookService, tiktokService, webhookQueueService, phapayService, notificationService, notificationQueueService, wsHandler, instantPostService)
 
 	// Graceful shutdown
 	c := make(chan os.Signal, 1)
@@ -276,7 +318,7 @@ func main() {
 }
 
 // setupRoutes configures all application routes
-func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, tiktokService *services.TikTokService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService, wsHandler *handlers.WebSocketHandler, instantPostService *services.InstantPostService) {
+func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Service, smsService *services.SMSService, aiService *services.AIService, geminiImageService *services.GeminiImageService, strategyService *services.ContentStrategyService, scheduler *jobs.Scheduler, facebookService *services.FacebookService, tiktokService *services.TikTokService, webhookQueueService *services.WebhookQueueService, phapayService *services.PhapayService, notificationService *services.NotificationService, notificationQueueService *services.NotificationQueueService, wsHandler *handlers.WebSocketHandler, instantPostService *services.InstantPostService) {
 	// Health check endpoint
 	app.Get("/health", healthCheckHandler)
 
@@ -336,7 +378,8 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brandHandler := handlers.NewBrandHandler(s3Service) // S3 for logo uploads
 	productHandler := handlers.NewProductHandler()
 	categoryHandler := handlers.NewCategoryHandler() // Product categories (multi-level)
-	postHandler := handlers.NewPostHandler(aiService)
+	hostImageHandler := handlers.NewHostImageHandler(s3Service) // Host/presenter images for AI generation
+	postHandler := handlers.NewPostHandler(aiService, geminiImageService) // Now with image regeneration
 	socialHandler := handlers.NewSocialHandler(
 		cfg.JWTSecret, // Encryption key for tokens
 		facebookService,
@@ -426,6 +469,15 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brandSetupHandler := handlers.NewBrandSetupHandler()
 	brands.Get("/current/setup-status", brandSetupHandler.GetSetupStatus)
 	brands.Get("/current/products/for-selection", brandSetupHandler.GetProductsForSelection)
+
+	// Host/Presenter images (for AI content generation with real hosts)
+	brands.Post("/:id/host-images", hostImageHandler.UploadHostImage)                          // Upload host image
+	brands.Get("/:id/host-images", hostImageHandler.ListHostImages)                            // List host images
+	brands.Patch("/:id/host-images/:imageId/default", hostImageHandler.SetDefaultHostImage)   // Set default host
+	brands.Delete("/:id/host-images/:imageId", hostImageHandler.DeleteHostImage)              // Delete host image
+
+	// Template categories (for content planning category selection)
+	brands.Get("/template-categories", hostImageHandler.GetTemplateCategories)                // Get available categories
 
 	// Product endpoints (product catalog management)
 	brands.Post("/:id/products", productHandler.CreateProduct)                 // Create product for brand
@@ -546,8 +598,10 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Patch("/:id/approve", postHandler.ApprovePost)
 	posts.Post("/:id/regenerate", postHandler.RegeneratePost)
 	posts.Get("/:id/regeneration-history", postHandler.GetRegenerationHistory) // Get regeneration history
-	posts.Post("/:id/publish-now", postHandler.PublishNow)                     // NEW: Immediate posting
-	posts.Post("/:id/retry", postHandler.RetryFailedPost)                      // NEW: Retry failed post
+	posts.Post("/:id/publish-now", postHandler.PublishNow)                     // Immediate posting
+	posts.Post("/:id/retry", postHandler.RetryFailedPost)                      // Retry failed post
+	posts.Post("/:id/retry-image", postHandler.RetryImageGeneration)           // Retry only image generation
+	posts.Post("/:id/upload-image", postHandler.UploadPostImage)               // Upload user's own image
 	posts.Delete("/:id", postHandler.DeletePost)
 
 	// Instant post session management endpoints

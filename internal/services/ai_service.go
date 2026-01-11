@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/digital-artisan/auto-brand-api/internal/models"
@@ -16,7 +19,33 @@ import (
 // AIService handles AI content generation using Google Gemini AI
 type AIService struct {
 	apiKey       string
+	model        string // Configurable model name (e.g., "gemini-2.0-flash")
 	geminiClient *genai.Client
+	rateLimiter  *aiRateLimiter
+}
+
+// aiRateLimiter prevents hitting API rate limits for AI service
+type aiRateLimiter struct {
+	mu              sync.Mutex
+	lastRequestTime time.Time
+	minInterval     time.Duration
+}
+
+// wait ensures minimum interval between requests
+func (r *aiRateLimiter) wait() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	now := time.Now()
+	elapsed := now.Sub(r.lastRequestTime)
+
+	if elapsed < r.minInterval {
+		waitTime := r.minInterval - elapsed
+		log.Printf("⏳ [AI_RATE_LIMIT] Waiting %v before next API call...", waitTime)
+		time.Sleep(waitTime)
+	}
+
+	r.lastRequestTime = time.Now()
 }
 
 // GetClient returns the underlying Gemini client (for use by other services)
@@ -24,11 +53,25 @@ func (s *AIService) GetClient() *genai.Client {
 	return s.geminiClient
 }
 
+// GetModel returns the configured model name
+func (s *AIService) GetModel() string {
+	return s.model
+}
+
+// GetAPIKey returns the API key (for use by GeminiImageService)
+func (s *AIService) GetAPIKey() string {
+	return s.apiKey
+}
+
 // NewAIService creates a new AI service instance using Gemini API key
-func NewAIService(apiKey string) (*AIService, error) {
+func NewAIService(apiKey, model string) (*AIService, error) {
 	if apiKey == "" {
 		log.Println("⚠️ GEMINI_API_KEY not configured. AI generation will not work.")
-		return &AIService{apiKey: ""}, nil
+		return &AIService{apiKey: "", model: model, rateLimiter: &aiRateLimiter{minInterval: 3 * time.Second}}, nil
+	}
+
+	if model == "" {
+		model = "gemini-2.0-flash" // Default to Nano Banana model
 	}
 
 	ctx := context.Background()
@@ -37,11 +80,14 @@ func NewAIService(apiKey string) (*AIService, error) {
 		return nil, fmt.Errorf("failed to create Gemini client: %w", err)
 	}
 
-	log.Println("✅ AI service initialized with Gemini API")
+	log.Printf("✅ AI service initialized with Gemini API (model: %s)", model)
+	log.Printf("   ⏱️ Rate Limit: 3 seconds between API calls")
 
 	return &AIService{
 		apiKey:       apiKey,
+		model:        model,
 		geminiClient: client,
+		rateLimiter:  &aiRateLimiter{minInterval: 3 * time.Second},
 	}, nil
 }
 
@@ -70,8 +116,8 @@ func (s *AIService) GenerateContent(ctx context.Context, req *ContentGenerationR
 	// Build prompt with brand context (including products)
 	prompt := s.buildPrompt(req)
 
-	// Use Gemini Flash model (fast and efficient)
-	model := s.geminiClient.GenerativeModel("gemini-2.5-flash")
+	// Use configured Gemini model (e.g., gemini-2.0-flash for Nano Banana)
+	model := s.geminiClient.GenerativeModel(s.model)
 
 	// Configure model parameters
 	model.SetTemperature(0.9)
@@ -137,8 +183,13 @@ func (s *AIService) GenerateText(ctx context.Context, prompt string) (string, er
 		return "", fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
 	}
 
-	// Use Gemini Pro model
-	model := s.geminiClient.GenerativeModel("gemini-1.5-pro")
+	// Rate limiting: wait before making request
+	if s.rateLimiter != nil {
+		s.rateLimiter.wait()
+	}
+
+	// Use configured Gemini model (e.g., gemini-2.0-flash for Nano Banana)
+	model := s.geminiClient.GenerativeModel(s.model)
 
 	// Configure for creative content
 	model.SetTemperature(0.9)
@@ -146,10 +197,32 @@ func (s *AIService) GenerateText(ctx context.Context, prompt string) (string, er
 	model.SetTopP(0.95)
 	model.SetMaxOutputTokens(500)
 
-	// Generate content
+	// Generate content with smart retry logic
 	resp, err := model.GenerateContent(ctx, genai.Text(prompt))
 	if err != nil {
-		return "", fmt.Errorf("failed to generate text: %w", err)
+		errStr := strings.ToLower(err.Error())
+
+		// Check for quota/rate limit errors
+		if strings.Contains(errStr, "429") || strings.Contains(errStr, "quota") || strings.Contains(errStr, "rate") {
+			// Check if it's a DAILY quota (don't retry - won't help)
+			if strings.Contains(errStr, "perday") || strings.Contains(errStr, "per_day") {
+				log.Printf("🚫 [AI_QUOTA] Daily quota exhausted - not retrying")
+				return "", fmt.Errorf("daily quota exhausted: %w", err)
+			}
+
+			// Per-minute rate limit - wait and retry
+			retryDelay := s.parseRetryDelay(err.Error())
+			log.Printf("⏳ [AI_RATE_LIMIT] Rate limit hit, waiting %v before retry...", retryDelay)
+			time.Sleep(retryDelay)
+
+			// Retry once after waiting
+			resp, err = model.GenerateContent(ctx, genai.Text(prompt))
+			if err != nil {
+				return "", fmt.Errorf("failed to generate text after retry: %w", err)
+			}
+		} else {
+			return "", fmt.Errorf("failed to generate text: %w", err)
+		}
 	}
 
 	// Parse response
@@ -297,6 +370,40 @@ func (s *AIService) Close() error {
 		return s.geminiClient.Close()
 	}
 	return nil
+}
+
+// parseRetryDelay extracts retry delay from error message
+// Returns a sensible default if parsing fails
+func (s *AIService) parseRetryDelay(errMsg string) time.Duration {
+	// Default: 15 seconds (much shorter than previous 60s)
+	defaultDelay := 15 * time.Second
+
+	// Try to parse from error message: "retry in 14s" or "retry after 14.5 seconds"
+	re := regexp.MustCompile(`retry\s+(?:in|after)\s+(\d+(?:\.\d+)?)\s*s`)
+	if matches := re.FindStringSubmatch(strings.ToLower(errMsg)); len(matches) > 1 {
+		if seconds, err := strconv.ParseFloat(matches[1], 64); err == nil {
+			delay := time.Duration(seconds * float64(time.Second))
+			// Cap at 30 seconds max
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+			return delay
+		}
+	}
+
+	// Also try: "retryDelay": "14s" format
+	re2 := regexp.MustCompile(`"retryDelay":\s*"(\d+(?:\.\d+)?)\s*s?"`)
+	if matches := re2.FindStringSubmatch(errMsg); len(matches) > 1 {
+		if seconds, err := strconv.ParseFloat(matches[1], 64); err == nil {
+			delay := time.Duration(seconds * float64(time.Second))
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+			return delay
+		}
+	}
+
+	return defaultDelay
 }
 
 // GenerateMultipleContent generates content for multiple platforms

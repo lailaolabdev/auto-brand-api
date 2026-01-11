@@ -18,13 +18,15 @@ import (
 
 // PostHandler handles post-related requests
 type PostHandler struct {
-	aiService *services.AIService
+	aiService          *services.AIService
+	geminiImageService *services.GeminiImageService // For image regeneration
 }
 
 // NewPostHandler creates a new post handler
-func NewPostHandler(aiService *services.AIService) *PostHandler {
+func NewPostHandler(aiService *services.AIService, geminiImageService *services.GeminiImageService) *PostHandler {
 	return &PostHandler{
-		aiService: aiService,
+		aiService:          aiService,
+		geminiImageService: geminiImageService,
 	}
 }
 
@@ -579,9 +581,51 @@ func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
 		newCaption = regeneratedCaption
 	}
 
-	// TODO: Implement image regeneration if req.RegenerateImage
-	if req.RegenerateImage {
-		log.Printf("⚠️ [POST] Image regeneration not yet implemented")
+	// Track new status for partial success
+	newCaptionStatus := post.CaptionStatus
+	newImageStatus := post.ImageStatus
+	newImageSource := post.ImageSource
+	var newImageFailReason *string
+
+	// Regenerate image using Gemini 2.0 Flash (Nano Banana)
+	if req.RegenerateImage && h.geminiImageService != nil {
+		log.Printf("🎨 [POST] Regenerating image with feedback: %s", req.Feedback)
+		
+		// Build image prompt with feedback
+		imagePrompt := fmt.Sprintf(`Generate a product image for %s.
+Brand: %s
+Theme: %s
+Feedback from user: %s
+
+Create a high-quality, professional image suitable for Facebook marketing.`,
+			newCaption, post.Brand.Name, post.Theme, req.Feedback)
+
+		// Collect reference images
+		var referenceURLs []string
+		if previousImageURL != "" {
+			referenceURLs = append(referenceURLs, previousImageURL)
+		}
+		
+		// Generate new image
+		result, err := h.geminiImageService.RegenerateImage(imagePrompt, req.Feedback, referenceURLs)
+		if err != nil {
+			log.Printf("⚠️ [POST] Image regeneration failed: %v (keeping previous image)", err)
+			// Update status to failed but keep previous image
+			newImageStatus = models.GenerationStatusFailed
+			failReason := fmt.Sprintf("Regeneration failed: %v", err)
+			newImageFailReason = &failReason
+		} else {
+			newImageURL = result.ImageURL
+			newImageStatus = models.GenerationStatusSuccess
+			newImageSource = models.ImageSourceAIGenerated
+			newImageFailReason = nil
+			log.Printf("✅ [POST] Image regenerated successfully: %s", newImageURL)
+		}
+	}
+
+	// Update caption status if text was regenerated
+	if req.RegenerateText {
+		newCaptionStatus = models.GenerationStatusSuccess
 	}
 
 	// Save regeneration history
@@ -599,13 +643,19 @@ func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
 		log.Printf("⚠️ [POST] Failed to save regeneration history: %v", err)
 	}
 
-	// Update post with new content
-	if err := db.Model(&post).Updates(map[string]interface{}{
-		"caption":          newCaption,
-		"image_url":        newImageURL,
-		"approval_status":  models.ApprovalStatusPending,
-		"regenerate_count": post.RegenerateCount + 1,
-	}).Error; err != nil {
+	// Update post with new content and partial success status
+	updateFields := map[string]interface{}{
+		"caption":           newCaption,
+		"image_url":         newImageURL,
+		"approval_status":   models.ApprovalStatusPending,
+		"regenerate_count":  post.RegenerateCount + 1,
+		"caption_status":    newCaptionStatus,
+		"image_status":      newImageStatus,
+		"image_source":      newImageSource,
+		"image_fail_reason": newImageFailReason,
+	}
+	
+	if err := db.Model(&post).Updates(updateFields).Error; err != nil {
 		log.Printf("🔴 [POST] Failed to update post: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error": "Failed to save regenerated content",
@@ -671,6 +721,148 @@ func (h *PostHandler) GetRegenerationHistory(c *fiber.Ctx) error {
 		"post_id":          postID,
 		"regenerate_count": post.RegenerateCount,
 		"history":          history,
+	})
+}
+
+// RetryImageGeneration retries image generation for a post with failed image
+// POST /posts/:id/retry-image
+// This is a quick action for users to retry image generation without feedback
+func (h *PostHandler) RetryImageGeneration(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] RetryImageGeneration - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Find post
+	var post models.Post
+	if err := db.Preload("Brand").
+		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Check if image service is available
+	if h.geminiImageService == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "Image generation service not available",
+		})
+	}
+
+	log.Printf("🎨 [POST] Retrying image generation for post %s", postID)
+
+	// Analyze caption to build image prompt
+	captionAnalysis := services.AnalyzeCaption(post.Caption)
+	
+	// Build image prompt from caption
+	imagePrompt := services.BuildImagePromptFromCaption(
+		post.Caption,
+		"", // productName (could fetch from brand)
+		"",
+		post.Brand.Name,
+		captionAnalysis,
+	)
+
+	// Try to generate image
+	result, genErr := h.geminiImageService.GenerateImage(imagePrompt, nil)
+	
+	if genErr != nil {
+		log.Printf("⚠️ [POST] Image retry failed: %v", genErr)
+		
+		// Update status to failed
+		failReason := fmt.Sprintf("Retry failed: %v", genErr)
+		db.Model(&post).Updates(map[string]interface{}{
+			"image_status":      models.GenerationStatusFailed,
+			"image_fail_reason": failReason,
+		})
+
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error":   "Image generation failed",
+			"details": genErr.Error(),
+			"post":    post,
+		})
+	}
+
+	// Success! Update post
+	db.Model(&post).Updates(map[string]interface{}{
+		"image_url":         result.ImageURL,
+		"image_status":      models.GenerationStatusSuccess,
+		"image_source":      models.ImageSourceAIGenerated,
+		"image_fail_reason": nil,
+	})
+
+	// Reload post
+	db.Preload("Brand").First(&post, postUUID)
+
+	log.Printf("✅ [POST] Image regenerated successfully for post %s", postID)
+
+	return c.JSON(fiber.Map{
+		"success":   true,
+		"message":   "Image generated successfully",
+		"image_url": result.ImageURL,
+		"post":      post,
+	})
+}
+
+// UploadPostImage allows user to upload their own image for a post
+// POST /posts/:id/upload-image
+func (h *PostHandler) UploadPostImage(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST] UploadPostImage - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID",
+		})
+	}
+
+	// Get uploaded file
+	file, err := c.FormFile("image")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Image file is required",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Find post
+	var post models.Post
+	if err := db.Preload("Brand").
+		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Upload to S3 (need S3 service - for now return error if not available)
+	// This would typically be injected into the handler
+	return c.Status(fiber.StatusNotImplemented).JSON(fiber.Map{
+		"error":   "Image upload endpoint not fully implemented",
+		"message": "Please use the regenerate endpoint or provide an image URL",
+		"file":    file.Filename,
 	})
 }
 

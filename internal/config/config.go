@@ -31,8 +31,20 @@ type Config struct {
 	S3Bucket    string
 	S3Region    string
 
-	// Google Gemini AI (Simple API Key approach)
-	GeminiAPIKey string
+	// AI Provider Configuration
+	// Set AI_PROVIDER to "gemini" (development) or "vertex" (production)
+	AIProvider string // "gemini" or "vertex"
+
+	// Google Gemini AI (Simple API Key approach - for development)
+	GeminiAPIKey     string
+	GeminiModel      string // Model name for text (e.g., "gemini-2.0-flash")
+	GeminiImageModel string // Model name for image generation (e.g., "gemini-2.0-flash-exp")
+
+	// Google Vertex AI (Service Account approach - for production)
+	VertexProjectID  string // Google Cloud Project ID
+	VertexLocation   string // Region (e.g., "us-central1", "asia-southeast1")
+	VertexTextModel  string // Text model (e.g., "gemini-2.0-flash")
+	VertexImageModel string // Image model (e.g., "imagen-3.0-generate-002")
 
 	// Phapay Payment (Laos)
 	Phapay PhapayConfig
@@ -127,7 +139,19 @@ func Load() (*Config, error) {
 		S3Bucket:    getEnv("S3_BUCKET", ""),
 		S3Region:    getEnv("S3_REGION", "us-east-1"),
 
-		GeminiAPIKey: getEnv("GEMINI_API_KEY", ""),
+		// AI Provider: "gemini" (development) or "vertex" (production)
+		AIProvider: getEnv("AI_PROVIDER", "gemini"), // Default to Gemini API for development
+
+		// Gemini API (Development)
+		GeminiAPIKey:     getEnv("GEMINI_API_KEY", ""),
+		GeminiModel:      getEnv("GEMINI_MODEL", "gemini-2.0-flash"),
+		GeminiImageModel: getEnv("GEMINI_IMAGE_MODEL", "gemini-2.0-flash-exp"),
+
+		// Vertex AI (Production)
+		VertexProjectID:  getEnv("VERTEX_PROJECT_ID", ""),
+		VertexLocation:   getEnv("VERTEX_LOCATION", "us-central1"),
+		VertexTextModel:  getEnv("VERTEX_TEXT_MODEL", "gemini-2.0-flash"),
+		VertexImageModel: getEnv("VERTEX_IMAGE_MODEL", "imagen-3.0-generate-002"),
 
 		Phapay: PhapayConfig{
 			BaseURL:       getEnv("PHAPAY_BASE_URL", "https://api.phajay.co/v1"),

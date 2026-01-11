@@ -90,6 +90,31 @@ func (s *S3Service) UploadFile(file *multipart.FileHeader, folder string) (strin
 	return key, url, nil
 }
 
+// UploadFromReader uploads bytes from a reader to S3
+func (s *S3Service) UploadFromReader(reader *bytes.Reader, size int64, key, contentType string) (string, error) {
+	if s.client == nil {
+		return "", fmt.Errorf("S3 not configured")
+	}
+
+	// Upload to S3 with public-read ACL
+	_, err := s.client.PutObject(&s3.PutObjectInput{
+		Bucket:        aws.String(s.bucket),
+		Key:           aws.String(key),
+		Body:          reader,
+		ContentLength: aws.Int64(size),
+		ContentType:   aws.String(contentType),
+		ACL:           aws.String("public-read"),
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to upload to S3: %w", err)
+	}
+
+	// Generate public URL
+	url := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", s.bucket, s.region, key)
+
+	return url, nil
+}
+
 // DeleteFile deletes a file from S3
 func (s *S3Service) DeleteFile(key string) error {
 	if s.client == nil {

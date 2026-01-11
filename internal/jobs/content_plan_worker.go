@@ -18,33 +18,40 @@ import (
 // ContentPlanWorker processes content plans from Redis queue
 // Industry-standard pattern: Redis queue + WebSocket progress + Push notifications
 type ContentPlanWorker struct {
-	strategyService     *services.ContentStrategyService
-	aiService           *services.AIService
-	notificationService *services.NotificationService
-	queueService        *services.ContentPlanQueueService
-	wsHub               *services.WebSocketHub
-	db                  *gorm.DB
-	stopChan            chan bool
-	workerID            string
-	concurrency         int
+	strategyService      *services.ContentStrategyService
+	aiService            *services.AIService
+	geminiImageService   *services.GeminiImageService // Gemini 2.0 Flash (Nano Banana) for image generation
+	templateService      *services.TemplateService
+	notificationService  *services.NotificationService
+	queueService         *services.ContentPlanQueueService
+	wsHub                *services.WebSocketHub
+	db                   *gorm.DB
+	stopChan             chan bool
+	workerID             string
+	concurrency          int
 }
 
 // NewContentPlanWorker creates a new content plan worker
 func NewContentPlanWorker(
 	strategyService *services.ContentStrategyService,
 	aiService *services.AIService,
+	geminiImageService *services.GeminiImageService,
 	notificationService *services.NotificationService,
+	s3Service *services.S3Service,
 ) *ContentPlanWorker {
+	db := database.GetDB()
 	return &ContentPlanWorker{
-		strategyService:     strategyService,
-		aiService:           aiService,
-		notificationService: notificationService,
-		queueService:        services.NewContentPlanQueueService(),
-		wsHub:               services.GetWebSocketHub(),
-		db:                  database.GetDB(),
-		stopChan:            make(chan bool),
-		workerID:            fmt.Sprintf("worker-%d", time.Now().UnixNano()%10000),
-		concurrency:         1, // Process 1 job at a time per worker instance
+		strategyService:      strategyService,
+		aiService:            aiService,
+		geminiImageService:   geminiImageService, // Use Gemini 2.0 Flash for image generation
+		templateService:      services.NewTemplateService(db),
+		notificationService:  notificationService,
+		queueService:         services.NewContentPlanQueueService(),
+		wsHub:                services.GetWebSocketHub(),
+		db:                   db,
+		stopChan:             make(chan bool),
+		workerID:             fmt.Sprintf("worker-%d", time.Now().UnixNano()%10000),
+		concurrency:          1, // Process 1 job at a time per worker instance
 	}
 }
 
@@ -279,8 +286,13 @@ func (w *ContentPlanWorker) generatePostsWithProgress(ctx context.Context, plan 
 			EstimatedSecondsLeft: w.estimateTimeRemaining(startTime, generatedCount, plan.PostsCount),
 		})
 
-		// Small delay to avoid AI rate limits
-		time.Sleep(500 * time.Millisecond)
+		// Wait between posts to avoid API rate limits (Free tier: 15 RPM)
+		// Each post requires ~2 API calls (text + image), so we need 6+ seconds between posts
+		if i < plan.PostsCount-1 { // Don't wait after the last post
+			waitTime := 6 * time.Second
+			log.Printf("⏳ [RATE_LIMIT] Waiting %v before next post to respect API rate limits...", waitTime)
+			time.Sleep(waitTime)
+		}
 	}
 
 	return posts, nil
@@ -350,46 +362,332 @@ func (w *ContentPlanWorker) updatePlanStatus(plan *models.ContentPlan, status, m
 	w.db.Model(plan).Updates(updates)
 }
 
-// generateSinglePost generates a single post using AI
+// generateSinglePost generates a single post using AI with TEXT-FIRST approach
+// Industry Standard Flow: Generate text first → Analyze text → Generate matching image
 func (w *ContentPlanWorker) generateSinglePost(ctx context.Context, brand *models.BrandProfile, plan *models.ContentPlan, theme string, goals []string, scheduledTime time.Time, products []models.Product) (*models.Post, error) {
-	// Build AI request
-	aiReq := &services.ContentGenerationRequest{
-		Brand:    brand,
-		Products: products,
-		Theme:    theme,
-		Goals:    goals,
-	}
+	log.Printf("🎨 [CONTENT_PLAN_WORKER] Generating post for brand: %s, theme: %s", brand.Name, theme)
+	log.Printf("📋 [CONTENT_PLAN_WORKER] Using TEXT-FIRST approach (Industry Standard)")
 
-	// Generate content with AI
-	generatedContent, err := w.aiService.GenerateContent(ctx, aiReq)
+	// Detect product category for template selection
+	category := w.templateService.DetectCategoryFromProducts(products, brand.Industry)
+	log.Printf("📂 [CONTENT_PLAN_WORKER] Detected category: %s", category)
+
+	// Get the appropriate template
+	template, err := w.templateService.GetTemplate(ctx, category, "facebook", models.PostTypeProductShowcase, models.LanguageLao)
 	if err != nil {
-		return nil, fmt.Errorf("AI generation failed: %w", err)
+		log.Printf("⚠️ [CONTENT_PLAN_WORKER] Template lookup error: %v, using defaults", err)
 	}
 
-	// Use brand logo or product image as post image
-	imageURL := brand.LogoURL
-	if imageURL == "" && len(products) > 0 && products[0].ImageURL != nil {
-		imageURL = *products[0].ImageURL
+	// Build template context
+	templateCtx := w.buildTemplateContext(brand, products, theme, goals)
+
+	// Fill the template (for text generation prompt)
+	filledTemplate := w.templateService.FillTemplate(template, templateCtx)
+
+	// ============================================================
+	// PARTIAL SUCCESS TRACKING (Industry Standard)
+	// ============================================================
+	var captionStatus = models.GenerationStatusPending
+	var imageStatus = models.GenerationStatusPending
+	var imageSource = ""
+	var imageFailReason *string
+
+	// ============================================================
+	// STEP 1: Generate text caption FIRST (Text-First Approach)
+	// ============================================================
+	log.Printf("📝 [STEP 1] Generating text caption first...")
+	caption, err := w.generateLaoCaption(ctx, filledTemplate.TextPrompt)
+	if err != nil {
+		log.Printf("⚠️ [CONTENT_PLAN_WORKER] Caption generation failed: %v, using fallback", err)
+		caption = w.getFallbackCaption(brand, products)
+		captionStatus = models.GenerationStatusFallback
+		log.Printf("📝 [STEP 1] Caption status: FALLBACK (reason: %v)", err)
+	} else {
+		captionStatus = models.GenerationStatusSuccess
+		log.Printf("✅ [STEP 1] Caption status: SUCCESS")
 	}
-	if imageURL == "" {
-		imageURL = "https://via.placeholder.com/1080x1080/4A90E2/FFFFFF?text=Generated+Post"
+	log.Printf("📝 [STEP 1] Caption: %s", truncateString(caption, 80))
+
+	// ============================================================
+	// STEP 2: Analyze the generated caption for image context
+	// ============================================================
+	log.Printf("🔍 [STEP 2] Analyzing caption to extract image context...")
+	captionAnalysis := services.AnalyzeCaption(caption)
+	log.Printf("📊 [STEP 2] Analysis - Type: %s, Themes: %v, Emotion: %s",
+		captionAnalysis.MessageType,
+		captionAnalysis.Themes,
+		captionAnalysis.Emotion,
+	)
+
+	// ============================================================
+	// STEP 3: Build image prompt FROM the generated caption
+	// ============================================================
+	productName := ""
+	productImageURL := ""
+	if len(products) > 0 {
+		productName = products[0].GetDisplayName()
+		if products[0].ImageURL != nil {
+			productImageURL = *products[0].ImageURL
+		}
 	}
 
-	// Create post model
+	// Build dynamic image prompt based on caption analysis
+	dynamicImagePrompt := services.BuildImagePromptFromCaption(
+		caption,
+		productName,
+		productImageURL,
+		brand.Name,
+		captionAnalysis,
+	)
+	log.Printf("🎨 [STEP 3] Dynamic image prompt built from caption context")
+	log.Printf("🎨 [STEP 3] Image prompt: %s", truncateString(dynamicImagePrompt, 150))
+
+	// Wait before image generation to respect API rate limits
+	log.Printf("⏳ [RATE_LIMIT] Waiting 4 seconds before image generation...")
+	time.Sleep(4 * time.Second)
+
+	// ============================================================
+	// STEP 4: Generate image using the caption-derived prompt
+	// ============================================================
+	log.Printf("🖼️ [STEP 4] Generating image that matches the caption...")
+
+	// Build reference images list (for style reference)
+	var referenceURLs []string
+	if templateCtx.ProductImageURL != "" {
+		referenceURLs = append(referenceURLs, templateCtx.ProductImageURL)
+	}
+	if filledTemplate.HostImageURL != "" {
+		referenceURLs = append(referenceURLs, filledTemplate.HostImageURL)
+	}
+
+	// Generate image using the DYNAMIC prompt (not the static template prompt)
+	var imageURL string
+	if w.geminiImageService != nil {
+		result, imgErr := w.geminiImageService.GenerateImage(dynamicImagePrompt, referenceURLs)
+		if imgErr != nil {
+			// Image generation failed - use fallback but track the failure
+			log.Printf("⚠️ [CONTENT_PLAN_WORKER] Image generation failed: %v", imgErr)
+			
+			// Determine fallback source and URL
+			fallbackURL, fallbackSource := w.getFallbackImageWithSource(brand, products)
+			imageURL = fallbackURL
+			imageSource = fallbackSource
+			imageStatus = models.GenerationStatusFailed
+			failReason := fmt.Sprintf("AI image generation failed: %v", imgErr)
+			imageFailReason = &failReason
+			
+			log.Printf("🖼️ [STEP 4] Image status: FAILED (using %s as fallback)", imageSource)
+		} else {
+			imageURL = result.ImageURL
+			imageSource = models.ImageSourceAIGenerated
+			imageStatus = models.GenerationStatusSuccess
+			log.Printf("✅ [STEP 4] Image status: SUCCESS (AI generated)")
+			log.Printf("✅ [STEP 4] Image URL: %s", truncateString(imageURL, 60))
+		}
+	} else {
+		// No image service available
+		log.Printf("⚠️ [CONTENT_PLAN_WORKER] Image service not available")
+		fallbackURL, fallbackSource := w.getFallbackImageWithSource(brand, products)
+		imageURL = fallbackURL
+		imageSource = fallbackSource
+		imageStatus = models.GenerationStatusFailed
+		failReason := "Image generation service not available"
+		imageFailReason = &failReason
+		log.Printf("🖼️ [STEP 4] Image status: FAILED (using %s as fallback)", imageSource)
+	}
+
+	// ============================================================
+	// Log Partial Success Summary
+	// ============================================================
+	log.Printf("📊 [PARTIAL_SUCCESS] Caption: %s, Image: %s (source: %s)", 
+		captionStatus, imageStatus, imageSource)
+
+	// Increment template usage count if template was used
+	if template != nil {
+		w.templateService.IncrementUsageCount(template.ID)
+	}
+
+	// Create post model with partial success tracking
 	post := &models.Post{
 		ID:             uuid.New(),
 		BrandID:        brand.ID,
+		
+		// Partial Success Status (Industry Standard)
+		CaptionStatus:   captionStatus,
+		ImageStatus:     imageStatus,
+		ImageSource:     imageSource,
+		ImageFailReason: imageFailReason,
 		ContentPlanID:  &plan.ID,
 		Theme:          theme,
 		AutoGenerated:  true,
 		ScheduledTime:  scheduledTime,
 		Status:         "draft",
 		ImageURL:       imageURL,
-		Caption:        generatedContent.Caption,
-		PlatformTarget: generatedContent.Platform,
+		Caption:        caption,
+		PlatformTarget: "facebook", // Phase 1: Facebook only
 	}
 
+	log.Printf("✅ [CONTENT_PLAN_WORKER] Post generated successfully with TEXT-FIRST approach")
+	log.Printf("   📝 Caption matches image context: %s → %s", captionAnalysis.MessageType, captionAnalysis.Emotion)
 	return post, nil
+}
+
+// truncateString truncates a string to maxLen characters
+func truncateString(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}
+
+// buildTemplateContext creates the context for template filling
+func (w *ContentPlanWorker) buildTemplateContext(brand *models.BrandProfile, products []models.Product, theme string, goals []string) *services.TemplateContext {
+	ctx := &services.TemplateContext{
+		BrandName:    brand.Name,
+		BrandTone:    brand.Tone,
+		BrandLogoURL: brand.LogoURL,
+		Industry:     brand.Industry,
+		Theme:        theme,
+		Goals:        goals,
+		Platform:     "facebook",
+		PostType:     models.PostTypeProductShowcase,
+		Language:     models.LanguageLao,
+	}
+
+	// Add product info if available
+	if len(products) > 0 {
+		product := products[0]
+		ctx.ProductName = product.GetDisplayName()
+		ctx.ProductPrice = product.GetFormattedPrice()
+		if product.Description != nil {
+			ctx.ProductDesc = *product.Description
+		}
+		if product.ImageURL != nil {
+			ctx.ProductImageURL = *product.ImageURL
+		}
+		if product.Category != nil {
+			ctx.ProductCategory = *product.Category
+		}
+	}
+
+	// Get host image if available
+	hostImage, err := w.templateService.GetDefaultHostImage(context.Background(), brand.ID)
+	if err == nil && hostImage != nil {
+		ctx.HostName = hostImage.Name
+		ctx.HostImageURL = hostImage.ImageURL
+		ctx.HostGender = hostImage.Gender
+	}
+
+	return ctx
+}
+
+// generateLaoCaption generates a Lao caption using the filled text prompt
+func (w *ContentPlanWorker) generateLaoCaption(ctx context.Context, textPrompt string) (string, error) {
+	if w.aiService == nil {
+		return "", fmt.Errorf("AI service not available")
+	}
+
+	caption, err := w.aiService.GenerateText(ctx, textPrompt)
+	if err != nil {
+		return "", err
+	}
+
+	// Clean up the caption
+	caption = cleanCaption(caption)
+	return caption, nil
+}
+
+// generatePostImage generates an image using Gemini 2.0 Flash (Nano Banana)
+func (w *ContentPlanWorker) generatePostImage(ctx context.Context, filledTemplate *services.FilledTemplate, templateCtx *services.TemplateContext) (string, error) {
+	if w.geminiImageService == nil {
+		return "", fmt.Errorf("Gemini image service not available")
+	}
+
+	// Build reference images list (for style reference)
+	var referenceURLs []string
+	if templateCtx.ProductImageURL != "" {
+		referenceURLs = append(referenceURLs, templateCtx.ProductImageURL)
+	}
+	if filledTemplate.HostImageURL != "" {
+		referenceURLs = append(referenceURLs, filledTemplate.HostImageURL)
+	}
+
+	// Generate image using Gemini 2.0 Flash (Nano Banana)
+	result, err := w.geminiImageService.GenerateImage(filledTemplate.ImagePrompt, referenceURLs)
+	if err != nil {
+		return "", err
+	}
+
+	return result.ImageURL, nil
+}
+
+// getFallbackCaption returns a fallback Lao caption
+func (w *ContentPlanWorker) getFallbackCaption(brand *models.BrandProfile, products []models.Product) string {
+	productName := "ສິນຄ້າ"
+	if len(products) > 0 {
+		productName = products[0].GetDisplayName()
+	}
+
+	// Simple Lao fallback captions
+	captions := []string{
+		fmt.Sprintf("✨ ພົບກັບ %s ຈາກ %s! ຄຸນນະພາບດີ ລາຄາຄຸ້ມຄ່າ 💯 #ສິນຄ້າລາວ", productName, brand.Name),
+		fmt.Sprintf("🎉 ສິນຄ້າໃໝ່! %s ພ້ອມໃຫ້ບໍລິການແລ້ວ ✨ #%s", productName, brand.Name),
+		fmt.Sprintf("💕 %s - ເລືອກຄຸນນະພາບ ເລືອກ %s #ຂາຍດີ", productName, brand.Name),
+	}
+
+	// Select based on hash for consistency
+	index := len(brand.Name) % len(captions)
+	return captions[index]
+}
+
+// getFallbackImageURL returns a fallback image URL
+func (w *ContentPlanWorker) getFallbackImageURL(brand *models.BrandProfile, products []models.Product) string {
+	url, _ := w.getFallbackImageWithSource(brand, products)
+	return url
+}
+
+// getFallbackImageWithSource returns a fallback image URL and its source type
+// This is used for partial success tracking - we know exactly where the image came from
+func (w *ContentPlanWorker) getFallbackImageWithSource(brand *models.BrandProfile, products []models.Product) (string, string) {
+	// Priority 1: Use product image if available (most relevant)
+	if len(products) > 0 && products[0].ImageURL != nil && *products[0].ImageURL != "" {
+		return *products[0].ImageURL, models.ImageSourceProductImage
+	}
+
+	// Priority 2: Use brand logo
+	if brand.LogoURL != "" {
+		return brand.LogoURL, models.ImageSourceBrandLogo
+	}
+
+	// Priority 3: Fallback to placeholder
+	return "https://placehold.co/1080x1080/4A90E2/FFFFFF?text=AI+Generated", models.ImageSourceFallback
+}
+
+// cleanCaption cleans up the generated caption
+func cleanCaption(caption string) string {
+	// Remove common AI prefixes
+	prefixes := []string{
+		"Here is a caption:",
+		"Caption:",
+		"Here's the caption:",
+		"Generated caption:",
+		"\"",
+	}
+	
+	result := caption
+	for _, prefix := range prefixes {
+		if len(result) > len(prefix) && result[:len(prefix)] == prefix {
+			result = result[len(prefix):]
+		}
+	}
+
+	// Remove trailing quotes
+	if len(result) > 0 && result[len(result)-1] == '"' {
+		result = result[:len(result)-1]
+	}
+
+	// Trim whitespace
+	return result
 }
 
 // updateProgress updates the plan's progress in the database

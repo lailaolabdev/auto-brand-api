@@ -187,10 +187,18 @@ func (h *BrandHandler) UpdateBrand(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("id")
-	if brandID == "" {
+	brandIDParam := c.Params("id")
+	if brandIDParam == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand ID is required",
+		})
+	}
+
+	// Resolve brand ID ("current" or UUID) - FIX: was missing this resolution
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
 
@@ -204,8 +212,8 @@ func (h *BrandHandler) UpdateBrand(c *fiber.Ctx) error {
 	db := database.GetDB()
 	var brand models.BrandProfile
 
-	// Verify ownership
-	if err := db.Where("id = ? AND user_id = ?", brandID, userID).First(&brand).Error; err != nil {
+	// Verify ownership using resolved UUID
+	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Brand not found",
 		})
@@ -250,18 +258,26 @@ func (h *BrandHandler) DeleteBrand(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("id")
-	if brandID == "" {
+	brandIDParam := c.Params("id")
+	if brandIDParam == "" {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Brand ID is required",
+		})
+	}
+
+	// Resolve brand ID ("current" or UUID)
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
 
 	db := database.GetDB()
 	var brand models.BrandProfile
 
-	// Verify ownership
-	if err := db.Where("id = ? AND user_id = ?", brandID, userID).First(&brand).Error; err != nil {
+	// Verify ownership using resolved UUID
+	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Brand not found",
 		})

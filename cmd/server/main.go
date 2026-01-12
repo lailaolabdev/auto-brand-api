@@ -376,7 +376,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	)
 	userHandler := handlers.NewUserHandler()
 	brandHandler := handlers.NewBrandHandler(s3Service) // S3 for logo uploads
-	productHandler := handlers.NewProductHandler()
+	productHandler := handlers.NewProductHandler(s3Service) // S3 for product image uploads
 	categoryHandler := handlers.NewCategoryHandler() // Product categories (multi-level)
 	hostImageHandler := handlers.NewHostImageHandler(s3Service) // Host/presenter images for AI generation
 	postHandler := handlers.NewPostHandler(aiService, geminiImageService, cfg.JWTSecret) // Now with image regeneration and multi-page publishing
@@ -480,17 +480,19 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Get("/template-categories", hostImageHandler.GetTemplateCategories)                // Get available categories
 
 	// Product endpoints (product catalog management)
-	brands.Post("/:id/products", productHandler.CreateProduct)                 // Create product for brand
-	brands.Get("/:id/products", productHandler.ListProducts)                   // List all products for brand
-	brands.Get("/:id/products/search", productHandler.SearchProducts)          // Search products by name/code
-	brands.Get("/:id/products/by-code/:code", productHandler.GetProductByCode) // Get product by SKU/code (for auto-order)
+	brands.Post("/:id/products", productHandler.CreateProduct)                   // Create product for brand
+	brands.Post("/:id/products/upload-images", productHandler.UploadProductImages) // Upload multiple product images at once
+	brands.Get("/:id/products", productHandler.ListProducts)                     // List all products for brand
+	brands.Get("/:id/products/search", productHandler.SearchProducts)            // Search products by name/code
+	brands.Get("/:id/products/by-code/:code", productHandler.GetProductByCode)   // Get product by SKU/code (for auto-order)
 
 	// Product management endpoints (access by product_id)
 	products := v1.Group("/products", authMiddleware)
-	products.Get("/:product_id", productHandler.GetProduct)          // Get specific product
-	products.Put("/:product_id", productHandler.UpdateProduct)       // Update product
-	products.Patch("/:product_id/stock", productHandler.UpdateStock) // Update stock quantity
-	products.Delete("/:product_id", productHandler.DeleteProduct)    // Delete product
+	products.Get("/image-guidance", productHandler.GetProductImageGuidance) // Get product image upload guidance
+	products.Get("/:product_id", productHandler.GetProduct)                 // Get specific product
+	products.Put("/:product_id", productHandler.UpdateProduct)              // Update product
+	products.Patch("/:product_id/stock", productHandler.UpdateStock)        // Update stock quantity
+	products.Delete("/:product_id", productHandler.DeleteProduct)           // Delete product
 
 	// Category endpoints (multi-level product categories)
 	brands.Post("/:id/categories", categoryHandler.CreateCategory)       // Create category for brand

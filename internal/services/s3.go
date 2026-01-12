@@ -3,9 +3,11 @@ package services
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"log"
 	"mime/multipart"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go/aws"
@@ -113,6 +115,59 @@ func (s *S3Service) UploadFromReader(reader *bytes.Reader, size int64, key, cont
 	url := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", s.bucket, s.region, key)
 
 	return url, nil
+}
+
+// UploadFileFromReader uploads a file from an io.Reader to S3
+// This is useful when you have a file already opened from multipart form
+func (s *S3Service) UploadFileFromReader(reader io.Reader, size int64, folder string, originalFilename string) (string, string, error) {
+	if s.client == nil {
+		return "", "", fmt.Errorf("S3 not configured")
+	}
+
+	// Read file content into buffer
+	buffer := make([]byte, size)
+	if _, err := io.ReadFull(reader, buffer); err != nil {
+		return "", "", fmt.Errorf("failed to read file: %w", err)
+	}
+
+	// Generate unique filename
+	ext := filepath.Ext(originalFilename)
+	if ext == "" {
+		ext = ".jpg" // Default to jpg
+	}
+	filename := fmt.Sprintf("%s%s", uuid.New().String(), ext)
+	key := fmt.Sprintf("%s/%s", folder, filename)
+
+	// Determine content type
+	contentType := "application/octet-stream"
+	switch strings.ToLower(ext) {
+	case ".jpg", ".jpeg":
+		contentType = "image/jpeg"
+	case ".png":
+		contentType = "image/png"
+	case ".gif":
+		contentType = "image/gif"
+	case ".webp":
+		contentType = "image/webp"
+	}
+
+	// Upload to S3 with public-read ACL
+	_, err := s.client.PutObject(&s3.PutObjectInput{
+		Bucket:        aws.String(s.bucket),
+		Key:           aws.String(key),
+		Body:          bytes.NewReader(buffer),
+		ContentLength: aws.Int64(size),
+		ContentType:   aws.String(contentType),
+		ACL:           aws.String("public-read"),
+	})
+	if err != nil {
+		return "", "", fmt.Errorf("failed to upload to S3: %w", err)
+	}
+
+	// Generate public URL
+	url := fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", s.bucket, s.region, key)
+
+	return key, url, nil
 }
 
 // DeleteFile deletes a file from S3

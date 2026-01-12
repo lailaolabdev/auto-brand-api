@@ -2,22 +2,36 @@ package handlers
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
+	"mime/multipart"
+	"strconv"
+	"sync"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
 	"github.com/digital-artisan/auto-brand-api/internal/models"
+	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
 
+// Constants for product images
+const (
+	MaxProductImages = 5 // Maximum 5 images per product (1 main + 4 additional)
+)
+
 // ProductHandler handles product-related requests
-type ProductHandler struct{}
+type ProductHandler struct {
+	s3Service *services.S3Service
+}
 
 // NewProductHandler creates a new ProductHandler
-func NewProductHandler() *ProductHandler {
-	return &ProductHandler{}
+func NewProductHandler(s3Service *services.S3Service) *ProductHandler {
+	return &ProductHandler{
+		s3Service: s3Service,
+	}
 }
 
 // CreateProductRequest represents the request to create a product
@@ -55,33 +69,14 @@ func (h *ProductHandler) CreateProduct(c *fiber.Ctx) error {
 	}
 
 	brandIDParam := c.Params("id")
-	var brandUUID uuid.UUID
-
-	// Handle "current" keyword
-	if brandIDParam == "current" {
-		db := database.GetDB()
-		var user models.User
-		if err := db.First(&user, userID).Error; err != nil {
-			log.Printf("🔴 [PRODUCT] CreateProduct - User not found: %v", err)
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "User not found",
-			})
-		}
-		if user.CurrentBrandID == nil {
-			log.Printf("🔴 [PRODUCT] CreateProduct - No current brand selected")
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "No current brand selected",
-			})
-		}
-		brandUUID = *user.CurrentBrandID
-	} else {
-		brandUUID, err = uuid.Parse(brandIDParam)
-		if err != nil {
-			log.Printf("🔴 [PRODUCT] CreateProduct - Invalid brand ID: %v", err)
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "Invalid brand ID format",
-			})
-		}
+	
+	// Use ResolveBrandID for consistent "current" support
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] CreateProduct - Invalid brand ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
 	}
 
 	var req CreateProductRequest
@@ -89,6 +84,21 @@ func (h *ProductHandler) CreateProduct(c *fiber.Ctx) error {
 		log.Printf("🔴 [PRODUCT] CreateProduct - Failed to parse body: %v", err)
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 			"error": "Invalid request body",
+		})
+	}
+	
+	// Validate max images limit (including main image)
+	totalImages := 0
+	if req.ImageURL != nil && *req.ImageURL != "" {
+		totalImages++
+	}
+	totalImages += len(req.Images)
+	if totalImages > MaxProductImages {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":       fmt.Sprintf("Maximum %d images allowed per product", MaxProductImages),
+			"max_allowed": MaxProductImages,
+			"provided":    totalImages,
+			"guidance":    GetProductImageGuidance(),
 		})
 	}
 
@@ -204,33 +214,14 @@ func (h *ProductHandler) ListProducts(c *fiber.Ctx) error {
 	}
 
 	brandIDParam := c.Params("id")
-	var brandUUID uuid.UUID
-
-	// Handle "current" keyword
-	if brandIDParam == "current" {
-		db := database.GetDB()
-		var user models.User
-		if err := db.First(&user, userID).Error; err != nil {
-			log.Printf("🔴 [PRODUCT] ListProducts - User not found: %v", err)
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "User not found",
-			})
-		}
-		if user.CurrentBrandID == nil {
-			log.Printf("🔴 [PRODUCT] ListProducts - No current brand selected")
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "No current brand selected",
-			})
-		}
-		brandUUID = *user.CurrentBrandID
-	} else {
-		brandUUID, err = uuid.Parse(brandIDParam)
-		if err != nil {
-			log.Printf("🔴 [PRODUCT] ListProducts - Invalid brand ID: %v", err)
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "Invalid brand ID format",
-			})
-		}
+	
+	// Use ResolveBrandID for consistent "current" support
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] ListProducts - Invalid brand ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
 	}
 
 	db := database.GetDB()
@@ -422,7 +413,24 @@ func (h *ProductHandler) UpdateProduct(c *fiber.Ctx) error {
 	if req.Status != "" {
 		product.Status = req.Status
 	}
+	// Validate and update images
 	if len(req.Images) > 0 {
+		// Count total images (main + additional)
+		totalImages := len(req.Images)
+		if req.ImageURL != nil && *req.ImageURL != "" {
+			totalImages++
+		} else if product.ImageURL != nil && *product.ImageURL != "" {
+			totalImages++ // Keep existing main image
+		}
+		
+		if totalImages > MaxProductImages {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error":       fmt.Sprintf("Maximum %d images allowed per product", MaxProductImages),
+				"max_allowed": MaxProductImages,
+				"provided":    totalImages,
+			})
+		}
+		
 		imagesBytes, _ := json.Marshal(req.Images)
 		product.Images = datatypes.JSON(imagesBytes)
 	}
@@ -516,33 +524,13 @@ func (h *ProductHandler) GetProductByCode(c *fiber.Ctx) error {
 		})
 	}
 
-	var brandUUID uuid.UUID
-
-	// Handle "current" keyword
-	if brandIDParam == "current" {
-		db := database.GetDB()
-		var user models.User
-		if err := db.First(&user, userID).Error; err != nil {
-			log.Printf("🔴 [PRODUCT] GetProductByCode - User not found: %v", err)
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "User not found",
-			})
-		}
-		if user.CurrentBrandID == nil {
-			log.Printf("🔴 [PRODUCT] GetProductByCode - No current brand selected")
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "No current brand selected",
-			})
-		}
-		brandUUID = *user.CurrentBrandID
-	} else {
-		brandUUID, err = uuid.Parse(brandIDParam)
-		if err != nil {
-			log.Printf("🔴 [PRODUCT] GetProductByCode - Invalid brand ID: %v", err)
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "Invalid brand ID format",
-			})
-		}
+	// Use ResolveBrandID for consistent "current" support
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] GetProductByCode - Invalid brand ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
 	}
 
 	db := database.GetDB()
@@ -588,30 +576,12 @@ func (h *ProductHandler) SearchProducts(c *fiber.Ctx) error {
 		})
 	}
 
-	var brandUUID uuid.UUID
-
-	// Handle "current" keyword
-	if brandIDParam == "current" {
-		db := database.GetDB()
-		var user models.User
-		if err := db.First(&user, userID).Error; err != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "User not found",
-			})
-		}
-		if user.CurrentBrandID == nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-				"error": "No current brand selected",
-			})
-		}
-		brandUUID = *user.CurrentBrandID
-	} else {
-		brandUUID, err = uuid.Parse(brandIDParam)
-		if err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "Invalid brand ID format",
-			})
-		}
+	// Use ResolveBrandID for consistent "current" support
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
 	}
 
 	db := database.GetDB()
@@ -736,4 +706,362 @@ func (h *ProductHandler) UpdateStock(c *fiber.Ctx) error {
 
 	log.Printf("✅ [PRODUCT] UpdateStock - Product %s stock updated to %d", product.ID, product.StockQuantity)
 	return c.JSON(product)
+}
+
+// GetProductImageGuidance returns the image guidance for API response
+// GET /products/image-guidance
+func (h *ProductHandler) GetProductImageGuidance(c *fiber.Ctx) error {
+	return c.JSON(fiber.Map{
+		"guidance": GetProductImageGuidance(),
+	})
+}
+
+// GetProductImageGuidance returns guidance for optimal product images
+// Note: All image types are recommendations only, not required
+func GetProductImageGuidance() map[string]interface{} {
+	return map[string]interface{}{
+		"max_images": MaxProductImages,
+		"note":       "All image types are recommendations only - upload what you have available",
+		"note_lao":   "ທຸກປະເພດຮູບເປັນພຽງຄຳແນະນຳເທົ່ານັ້ນ - ອັບໂຫຼດຮູບທີ່ທ່ານມີ",
+		"recommended_shots": []map[string]interface{}{
+			{
+				"type":        "front",
+				"name":        "ຮູບໜ້າ",
+				"name_en":     "Front View",
+				"description": "ຮູບດ້ານໜ້າຂອງສິນຄ້າ ເປັນຮູບຫຼັກ",
+				"description_en": "Main front view of the product",
+				"tips": []string{
+					"ພື້ນຫຼັງສີຂາວ ຫຼື ສີອ່ອນ",
+					"ແສງສະຫວ່າງເທົ່າທຽມ ບໍ່ມີເງົາ",
+					"ສິນຄ້າຢູ່ກາງຮູບ",
+				},
+				"tips_en": []string{
+					"White or light background",
+					"Even lighting without shadows",
+					"Product centered in frame",
+				},
+				"recommended": true,
+				"priority":    1,
+			},
+			{
+				"type":        "side",
+				"name":        "ຮູບດ້ານຂ້າງ",
+				"name_en":     "Side View",
+				"description": "ສະແດງຄວາມໜາ ຫຼື ຮູບຊົງຂອງສິນຄ້າ",
+				"description_en": "Shows thickness or shape of the product",
+				"tips": []string{
+					"ຖ່າຍມຸມ 45 ຫຼື 90 ອົງສາ",
+					"ສະແດງລາຍລະອຽດດ້ານຂ້າງ",
+				},
+				"tips_en": []string{
+					"45 or 90 degree angle",
+					"Show side details clearly",
+				},
+				"recommended": true,
+				"priority":    2,
+			},
+			{
+				"type":        "detail",
+				"name":        "ຮູບລາຍລະອຽດ",
+				"name_en":     "Detail/Close-up",
+				"description": "ຮູບໃກ້ສະແດງເນື້ອຜ້າ, ປ້າຍ, ຫຼື ລາຍລະອຽດສຳຄັນ",
+				"description_en": "Close-up showing texture, label, or key details",
+				"tips": []string{
+					"ໂຟກັສທີ່ຈຸດສຳຄັນ (ປ້າຍ, ເນື້ອຜ້າ, ລວດລາຍ)",
+					"ໃຊ້ໂໝດ Macro ຖ້າມີ",
+				},
+				"tips_en": []string{
+					"Focus on key point (label, texture, pattern)",
+					"Use Macro mode if available",
+				},
+				"recommended": false,
+				"priority":    3,
+			},
+			{
+				"type":        "back",
+				"name":        "ຮູບດ້ານຫຼັງ",
+				"name_en":     "Back View",
+				"description": "ສະແດງລາຍລະອຽດດ້ານຫຼັງ, ສ່ວນປະກອບ, ຄຳແນະນຳ",
+				"description_en": "Shows back details, ingredients, instructions",
+				"tips": []string{
+					"ສະແດງສ່ວນປະກອບ ຫຼື ຄຳແນະນຳການໃຊ້",
+					"ເໝາະສຳລັບສິນຄ້າທີ່ມີຂໍ້ມູນດ້ານຫຼັງ",
+				},
+				"tips_en": []string{
+					"Show ingredients or usage instructions",
+					"Good for products with back label info",
+				},
+				"recommended": false,
+				"priority":    4,
+			},
+			{
+				"type":        "lifestyle",
+				"name":        "ຮູບການໃຊ້ງານ",
+				"name_en":     "Lifestyle/In-Use",
+				"description": "ສະແດງສິນຄ້າຕອນໃຊ້ງານຈິງ",
+				"description_en": "Shows product being used in real context",
+				"tips": []string{
+					"ສິນຄ້າຖືກໃຊ້ໂດຍຄົນຈິງ",
+					"ສະພາບແວດລ້ອມທີ່ເໝາະສົມ",
+					"ສ້າງຄວາມຮູ້ສຶກຢາກຊື້",
+				},
+				"tips_en": []string{
+					"Product being used by real person",
+					"Appropriate environment",
+					"Creates desire to buy",
+				},
+				"recommended": false,
+				"priority":    5,
+			},
+		},
+		"general_tips": map[string]interface{}{
+			"lao": []string{
+				"📸 ໃຊ້ຮູບຄຸນນະພາບສູງ (ຢ່າງໜ້ອຍ 1080x1080 px)",
+				"💡 ແສງສະຫວ່າງດີ - ແນະນຳແສງທຳມະຊາດ",
+				"🎨 ພື້ນຫຼັງສະອາດ - ສີຂາວ ຫຼື ສີອ່ອນ",
+				"📐 ສິນຄ້າຢູ່ກາງຮູບ ແລະ ເຕັມເຟຣມ",
+				"🔍 ຮູບຊັດ ບໍ່ເບື ບໍ່ມີ noise",
+				"🎯 ແນະນຳ 3-5 ຮູບ ເພື່ອຜົນລັບ AI ທີ່ດີທີ່ສຸດ",
+			},
+			"english": []string{
+				"📸 Use high quality images (at least 1080x1080 px)",
+				"💡 Good lighting - natural light recommended",
+				"🎨 Clean background - white or light colors",
+				"📐 Product centered and fills the frame",
+				"🔍 Sharp focus, no blur or noise",
+				"🎯 Recommend 3-5 images for best AI results",
+			},
+		},
+		"by_category": map[string]interface{}{
+			"beauty": map[string]interface{}{
+				"name": "ເຄື່ອງສຳອາງ / Beauty",
+				"recommended_shots": []string{"front", "detail", "lifestyle"},
+				"tips": []string{
+					"ສະແດງສີສັນຂອງຜະລິດຕະພັນ",
+					"ຮູບປະກອບເວລາໃຊ້ (swatch)",
+					"ບັນຈຸພັນຊັດເຈນ",
+				},
+			},
+			"skincare": map[string]interface{}{
+				"name": "ສະກິນແຄ / Skincare",
+				"recommended_shots": []string{"front", "back", "detail"},
+				"tips": []string{
+					"ສະແດງສ່ວນປະກອບດ້ານຫຼັງ",
+					"ຮູບເນື້ອສຳຜັດຂອງຜະລິດຕະພັນ",
+					"ຂະໜາດບັນຈຸພັນຊັດເຈນ",
+				},
+			},
+			"fashion": map[string]interface{}{
+				"name": "ແຟຊັ່ນ / Fashion",
+				"recommended_shots": []string{"front", "back", "detail", "lifestyle"},
+				"tips": []string{
+					"ສະແດງເສື້ອຜ້າເຕັມຕົວ",
+					"ລາຍລະອຽດເນື້ອຜ້າ",
+					"ນາງແບບໃສ່ສິນຄ້າ",
+				},
+			},
+			"electronics": map[string]interface{}{
+				"name": "ອີເລັກໂຕຣນິກ / Electronics",
+				"recommended_shots": []string{"front", "side", "back", "detail"},
+				"tips": []string{
+					"ສະແດງພອດ ແລະ ປຸ່ມກົດ",
+					"ຂະໜາດເມື່ອທຽບກັບມື",
+					"ຫນ້າຈໍເປີດໃຊ້ງານ (ຖ້າມີ)",
+				},
+			},
+			"food": map[string]interface{}{
+				"name": "ອາຫານ / Food",
+				"recommended_shots": []string{"front", "detail", "lifestyle"},
+				"tips": []string{
+					"ສະແດງອາຫານໜ້າກິນ",
+					"ສີສັນສົດໃສ",
+					"ບັນຍາກາດຮ້ານ ຫຼື ໂຕະອາຫານ",
+				},
+			},
+		},
+		"why_multiple_images": map[string]interface{}{
+			"lao":     "ຮູບຫຼາຍມຸມຊ່ວຍໃຫ້ AI ເຂົ້າໃຈສິນຄ້າດີຂຶ້ນ ແລະ ສ້າງຮູບໂຄສະນາທີ່ສົມຈິງກວ່າ ລູກຄ້າຈະເຊື່ອໃຈຫຼາຍຂຶ້ນ",
+			"english": "Multiple angles help AI understand the product better and create more realistic promotional images that customers will trust more",
+		},
+		"cost_note": map[string]interface{}{
+			"lao":     "💰 ຈຳນວນຮູບອ້າງອີງບໍ່ເພີ່ມຄ່າໃຊ້ຈ່າຍ AI - ຮູບເຫຼົ່ານີ້ເປັນພຽງຂໍ້ມູນອ້າງອີງເທົ່ານັ້ນ",
+			"english": "💰 Reference images don't increase AI cost - they're just input context for better results",
+		},
+	}
+}
+
+// UploadProductImages handles uploading multiple product images at once
+// POST /api/v1/brands/:id/products/upload-images
+// Accepts multipart form with:
+// - images[]: multiple image files (max 5)
+// - main_index: index of the main image (0-based, default: 0)
+func (h *ProductHandler) UploadProductImages(c *fiber.Ctx) error {
+	log.Printf("🔵 [PRODUCT] UploadProductImages - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] UploadProductImages - Invalid brand ID: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	// Verify brand ownership
+	db := database.GetDB()
+	var brand models.BrandProfile
+	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
+		log.Printf("🔴 [PRODUCT] UploadProductImages - Brand not found: %v", err)
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found or access denied",
+		})
+	}
+
+	// Get main_index from form (default: 0 = first image is main)
+	mainIndexStr := c.FormValue("main_index", "0")
+	mainIndex, err := strconv.Atoi(mainIndexStr)
+	if err != nil || mainIndex < 0 {
+		mainIndex = 0
+	}
+
+	// Get all files from the multipart form
+	form, err := c.MultipartForm()
+	if err != nil {
+		log.Printf("🔴 [PRODUCT] UploadProductImages - Failed to parse form: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid form data",
+		})
+	}
+
+	files := form.File["images"]
+	if len(files) == 0 {
+		// Try alternative field names
+		files = form.File["images[]"]
+		if len(files) == 0 {
+			files = form.File["file"]
+		}
+	}
+
+	if len(files) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "No images provided. Use 'images' field for multiple images.",
+		})
+	}
+
+	if len(files) > MaxProductImages {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":       fmt.Sprintf("Maximum %d images allowed", MaxProductImages),
+			"max_allowed": MaxProductImages,
+			"provided":    len(files),
+		})
+	}
+
+	// Ensure main_index is valid
+	if mainIndex >= len(files) {
+		mainIndex = 0
+	}
+
+	log.Printf("🔵 [PRODUCT] UploadProductImages - Uploading %d images for brand %s (main_index: %d)", 
+		len(files), brandUUID, mainIndex)
+
+	// Upload all images to S3 in parallel
+	type uploadResult struct {
+		Index int
+		URL   string
+		Error error
+	}
+
+	results := make([]uploadResult, len(files))
+	var wg sync.WaitGroup
+	var uploadErrors []string
+
+	folder := fmt.Sprintf("products/%s", brandUUID.String())
+
+	for i, file := range files {
+		wg.Add(1)
+		go func(idx int, fileHeader *multipart.FileHeader) {
+			defer wg.Done()
+
+			// Open the file from multipart form
+			openedFile, err := fileHeader.Open()
+			if err != nil {
+				results[idx] = uploadResult{Index: idx, Error: fmt.Errorf("failed to open file: %w", err)}
+				return
+			}
+			defer openedFile.Close()
+
+			// Upload to S3
+			_, url, err := h.s3Service.UploadFileFromReader(openedFile, fileHeader.Size, folder, fileHeader.Filename)
+			if err != nil {
+				results[idx] = uploadResult{Index: idx, Error: fmt.Errorf("failed to upload: %w", err)}
+				return
+			}
+
+			results[idx] = uploadResult{Index: idx, URL: url}
+		}(i, file)
+	}
+
+	wg.Wait()
+
+	// Collect results
+	var imageURLs []string
+	var mainImageURL string
+
+	for i, result := range results {
+		if result.Error != nil {
+			uploadErrors = append(uploadErrors, fmt.Sprintf("Image %d: %v", i+1, result.Error))
+			continue
+		}
+		
+		imageURLs = append(imageURLs, result.URL)
+		
+		if i == mainIndex {
+			mainImageURL = result.URL
+		}
+	}
+
+	// If main image failed to upload, use first successful one
+	if mainImageURL == "" && len(imageURLs) > 0 {
+		mainImageURL = imageURLs[0]
+	}
+
+	// Separate main image from additional images
+	var additionalImages []string
+	for _, url := range imageURLs {
+		if url != mainImageURL {
+			additionalImages = append(additionalImages, url)
+		}
+	}
+
+	log.Printf("✅ [PRODUCT] UploadProductImages - Uploaded %d images (main: %s)", 
+		len(imageURLs), truncateStringForProduct(mainImageURL, 50))
+
+	response := fiber.Map{
+		"success":           len(uploadErrors) == 0,
+		"main_image_url":    mainImageURL,
+		"additional_images": additionalImages,
+		"all_images":        imageURLs,
+		"total_uploaded":    len(imageURLs),
+		"main_index":        mainIndex,
+	}
+
+	if len(uploadErrors) > 0 {
+		response["errors"] = uploadErrors
+		response["partial_success"] = len(imageURLs) > 0
+	}
+
+	return c.JSON(response)
+}
+
+// Helper function to truncate strings for logging
+func truncateStringForProduct(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }

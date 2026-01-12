@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
@@ -9,6 +10,11 @@ import (
 	"github.com/digital-artisan/auto-brand-api/internal/services"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+)
+
+// Constants for host/presenter images
+const (
+	MaxHostImagesPerBrand = 5 // Maximum 5 host/presenter images per brand
 )
 
 // HostImageHandler handles host/presenter image operations
@@ -30,11 +36,12 @@ func (h *HostImageHandler) UploadHostImage(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("brandId")
-	brandUUID, err := uuid.Parse(brandID)
+	// FIX: Use "id" param (route is /:id/host-images) and support "current"
+	brandIDParam := c.Params("id")
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid brand ID",
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
 
@@ -44,6 +51,18 @@ func (h *HostImageHandler) UploadHostImage(c *fiber.Ctx) error {
 	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Brand not found",
+		})
+	}
+
+	// Check max images limit
+	var existingCount int64
+	db.Model(&models.HostImage{}).Where("brand_id = ? AND is_active = true", brandUUID).Count(&existingCount)
+	if existingCount >= MaxHostImagesPerBrand {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":       fmt.Sprintf("Maximum %d host/presenter images allowed per brand", MaxHostImagesPerBrand),
+			"max_allowed": MaxHostImagesPerBrand,
+			"current":     existingCount,
+			"tip":         "Please delete an existing image before adding a new one",
 		})
 	}
 
@@ -63,8 +82,20 @@ func (h *HostImageHandler) UploadHostImage(c *fiber.Ctx) error {
 	ageRange := c.FormValue("age_range", "adult")
 	isDefault := c.FormValue("is_default", "false") == "true"
 
+	// Validate image type
+	validImageTypes := map[string]bool{
+		"full_body":  true, // Standing poses, holding products
+		"half_body":  true, // Waist up, presenting style
+		"face":       true, // Close-up face shots
+		"presenter":  true, // General presenter (default)
+		"lifestyle":  true, // In context/environment
+	}
+	if !validImageTypes[imageType] {
+		imageType = "presenter"
+	}
+
 	// Upload to S3
-	folder := "host-images/" + brandID
+	folder := "host-images/" + brandUUID.String()
 	_, imageURL, err := h.s3Service.UploadFile(file, folder)
 	if err != nil {
 		log.Printf("🔴 [HOST_IMAGE] S3 upload failed: %v", err)
@@ -76,6 +107,11 @@ func (h *HostImageHandler) UploadHostImage(c *fiber.Ctx) error {
 	// If setting as default, unset other defaults
 	if isDefault {
 		db.Model(&models.HostImage{}).Where("brand_id = ?", brandUUID).Update("is_default", false)
+	}
+
+	// If this is the first image, make it default automatically
+	if existingCount == 0 {
+		isDefault = true
 	}
 
 	// Create host image record
@@ -99,11 +135,14 @@ func (h *HostImageHandler) UploadHostImage(c *fiber.Ctx) error {
 		})
 	}
 
-	log.Printf("✅ [HOST_IMAGE] Uploaded host image for brand %s: %s", brandID, hostImage.ID)
+	log.Printf("✅ [HOST_IMAGE] Uploaded host image for brand %s: %s (type: %s)", brandUUID, hostImage.ID, imageType)
 
 	return c.JSON(fiber.Map{
-		"message":    "Host image uploaded successfully",
-		"host_image": hostImage,
+		"message":       "Host image uploaded successfully",
+		"host_image":    hostImage,
+		"images_count":  existingCount + 1,
+		"max_allowed":   MaxHostImagesPerBrand,
+		"remaining":     MaxHostImagesPerBrand - int(existingCount) - 1,
 	})
 }
 
@@ -114,11 +153,12 @@ func (h *HostImageHandler) ListHostImages(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("brandId")
-	brandUUID, err := uuid.Parse(brandID)
+	// FIX: Use "id" param and support "current"
+	brandIDParam := c.Params("id")
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid brand ID",
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
 
@@ -144,6 +184,9 @@ func (h *HostImageHandler) ListHostImages(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{
 		"host_images": hostImages,
 		"count":       len(hostImages),
+		"max_allowed": MaxHostImagesPerBrand,
+		"remaining":   MaxHostImagesPerBrand - len(hostImages),
+		"guidance":    GetHostImageGuidance(),
 	})
 }
 
@@ -154,13 +197,14 @@ func (h *HostImageHandler) SetDefaultHostImage(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("brandId")
+	// FIX: Use "id" param and support "current"
+	brandIDParam := c.Params("id")
 	imageID := c.Params("imageId")
 
-	brandUUID, err := uuid.Parse(brandID)
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid brand ID",
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
 
@@ -213,13 +257,14 @@ func (h *HostImageHandler) DeleteHostImage(c *fiber.Ctx) error {
 		return err
 	}
 
-	brandID := c.Params("brandId")
+	// FIX: Use "id" param and support "current"
+	brandIDParam := c.Params("id")
 	imageID := c.Params("imageId")
 
-	brandUUID, err := uuid.Parse(brandID)
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid brand ID",
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
 		})
 	}
 
@@ -251,8 +296,14 @@ func (h *HostImageHandler) DeleteHostImage(c *fiber.Ctx) error {
 		})
 	}
 
+	// Count remaining images
+	var remainingCount int64
+	db.Model(&models.HostImage{}).Where("brand_id = ? AND is_active = true", brandUUID).Count(&remainingCount)
+
 	return c.JSON(fiber.Map{
-		"message": "Host image deleted",
+		"message":     "Host image deleted",
+		"remaining":   remainingCount,
+		"max_allowed": MaxHostImagesPerBrand,
 	})
 }
 
@@ -322,3 +373,114 @@ func (h *HostImageHandler) GetTemplateCategories(c *fiber.Ctx) error {
 	})
 }
 
+// GetHostImageGuidance returns guidance for optimal host/presenter images
+// Note: All image types are recommendations only, not required
+func GetHostImageGuidance() map[string]interface{} {
+	return map[string]interface{}{
+		"max_images": MaxHostImagesPerBrand,
+		"note":       "All image types are recommendations only - upload what you have available",
+		"note_lao":   "ທຸກປະເພດຮູບເປັນພຽງຄຳແນະນຳເທົ່ານັ້ນ - ອັບໂຫຼດຮູບທີ່ທ່ານມີ",
+		"recommended_types": []map[string]interface{}{
+			{
+				"type":        "full_body",
+				"name":        "ຮູບເຕັມຕົວ",
+				"name_en":     "Full Body Shot",
+				"description": "ຢືນເຕັມຕົວ, ຖືສິນຄ້າ ຫຼື ທ່າທາງນຳສະເໜີ",
+				"description_en": "Standing pose, holding product or presenting gesture",
+				"tips": []string{
+					"ພື້ນຫຼັງສະອາດ ບໍ່ລົບກວນ",
+					"ແສງສະຫວ່າງດີ ເຫັນໜ້າຊັດ",
+					"ເຄື່ອງນຸ່ງເປັນທາງການ ຫຼື ຕາມແບຣນ",
+				},
+				"tips_en": []string{
+					"Clean background without distractions",
+					"Good lighting, face clearly visible",
+					"Professional or brand-appropriate clothing",
+				},
+				"recommended": true,
+				"priority":    1,
+			},
+			{
+				"type":        "half_body",
+				"name":        "ຮູບເຄິ່ງຕົວ",
+				"name_en":     "Half Body Shot",
+				"description": "ຈາກແອວຂຶ້ນ, ສະໄຕລ໌ໄລຟ໌ສະຕຣີມ",
+				"description_en": "Waist up, livestream presenting style",
+				"tips": []string{
+					"ເໝາະສຳລັບຮູບແບບໄລຟ໌ສົດ",
+					"ຖືສິນຄ້າໃນມື",
+					"ສະແດງອາລົມຍິ້ມ ຫຼື ຕື່ນເຕັ້ນ",
+				},
+				"tips_en": []string{
+					"Perfect for livestream style content",
+					"Holding product in hands",
+					"Show emotion - smile or excited expression",
+				},
+				"recommended": true,
+				"priority":    2,
+			},
+			{
+				"type":        "face",
+				"name":        "ຮູບໜ້າໃກ້",
+				"name_en":     "Face Close-up",
+				"description": "ຮູບໜ້າຊັດເຈນ ສຳລັບ thumbnail",
+				"description_en": "Clear face shot for thumbnails and reactions",
+				"tips": []string{
+					"ເຫັນໜ້າຊັດເຈນ",
+					"ສະແດງອາລົມຕ່າງໆ (ຍິ້ມ, ຕື່ນເຕັ້ນ, ຮ້ອງໄຫ້)",
+					"ເໝາະສຳລັບຮູບປົກ ຫຼື thumbnail",
+				},
+				"tips_en": []string{
+					"Face clearly visible",
+					"Show various expressions (smile, excited, surprised)",
+					"Good for cover photos or thumbnails",
+				},
+				"recommended": false,
+				"priority":    3,
+			},
+			{
+				"type":        "lifestyle",
+				"name":        "ຮູບໃນສະພາບແວດລ້ອມ",
+				"name_en":     "Lifestyle/Environment",
+				"description": "ຢູ່ໃນສະພາບແວດລ້ອມຈິງ ເຊັ່ນ ຮ້ານ, ຫ້ອງ",
+				"description_en": "In real environment like store, room, or studio",
+				"tips": []string{
+					"ສະແດງບັນຍາກາດຂອງແບຣນ",
+					"ພື້ນຫຼັງເປັນຫ້ອງ, ສະຕູດິໂອ ຫຼື ຮ້ານ",
+					"ສ້າງຄວາມຮູ້ສຶກເປັນມືອາຊີບ",
+				},
+				"tips_en": []string{
+					"Shows brand atmosphere",
+					"Background is room, studio, or store",
+					"Creates professional feeling",
+				},
+				"recommended": false,
+				"priority":    4,
+			},
+		},
+		"general_tips": map[string]interface{}{
+			"lao": []string{
+				"📸 ໃຊ້ຮູບຄຸນນະພາບສູງ (ຢ່າງໜ້ອຍ 1080x1080 px)",
+				"💡 ແສງສະຫວ່າງດີ ບໍ່ມືດ ບໍ່ສະທ້ອນ",
+				"👔 ເຄື່ອງນຸ່ງຄວນຄືກັນ ຫຼື ຕາມແບຣນ",
+				"😊 ສະແດງອາລົມທີ່ຫຼາກຫຼາຍ",
+				"🎯 ແນະນຳ 3-5 ຮູບ ເພື່ອຜົນລັບທີ່ດີທີ່ສຸດ",
+			},
+			"english": []string{
+				"📸 Use high quality images (at least 1080x1080 px)",
+				"💡 Good lighting, not dark or glaring",
+				"👔 Consistent clothing or brand uniform",
+				"😊 Show varied expressions",
+				"🎯 Recommend 3-5 images for best AI results",
+			},
+		},
+		"why_multiple_images": map[string]interface{}{
+			"lao":     "ຮູບຫຼາຍມຸມຊ່ວຍໃຫ້ AI ເຂົ້າໃຈລັກສະນະຂອງພິທີກອນດີຂຶ້ນ ແລະ ສ້າງຮູບທີ່ສົມຈິງກວ່າ",
+			"english": "Multiple angles help AI understand the presenter's appearance better and generate more realistic images",
+		},
+		"cost_note": map[string]interface{}{
+			"lao":     "💰 ຈຳນວນຮູບອ້າງອີງບໍ່ເພີ່ມຄ່າໃຊ້ຈ່າຍ AI - ຮູບເຫຼົ່ານີ້ເປັນພຽງຂໍ້ມູນອ້າງອີງ",
+			"english": "💰 Reference images don't increase AI cost - they're just input context for better results",
+		},
+	}
+}

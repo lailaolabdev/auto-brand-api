@@ -20,13 +20,19 @@ import (
 type PostHandler struct {
 	aiService          *services.AIService
 	geminiImageService *services.GeminiImageService // For image regeneration
+	jwtSecret          string                       // For token decryption (used in PublishNow)
 }
 
 // NewPostHandler creates a new post handler
-func NewPostHandler(aiService *services.AIService, geminiImageService *services.GeminiImageService) *PostHandler {
+func NewPostHandler(
+	aiService *services.AIService, 
+	geminiImageService *services.GeminiImageService,
+	jwtSecret string,
+) *PostHandler {
 	return &PostHandler{
 		aiService:          aiService,
 		geminiImageService: geminiImageService,
+		jwtSecret:          jwtSecret,
 	}
 }
 
@@ -1142,73 +1148,169 @@ func (h *PostHandler) PublishNow(c *fiber.Ctx) error {
 		}
 	}
 
-	// Get social connection
-	var connection models.SocialConnection
+	// Get ALL social connections for this brand and platform
+	// FIX: Changed from "active" to "connected" (the actual status stored in DB)
+	// FIX: Changed from First() to Find() to get ALL connected pages
+	var connections []models.SocialConnection
 	if err := db.Where("brand_id = ? AND platform = ? AND status = ?", 
-		post.BrandID, post.PlatformTarget, "active").First(&connection).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": fmt.Sprintf("No active %s connection found for this brand", post.PlatformTarget),
-		})
-	}
-
-	// Decrypt access token (using base64 decode as fallback)
-	accessTokenBytes, err := DecodeToken(string(connection.EncryptedToken))
-	if err != nil {
-		log.Printf("🔴 [POST] PublishNow - Failed to decrypt token: %v", err)
+		post.BrandID, post.PlatformTarget, models.ConnectionStatusConnected).Find(&connections).Error; err != nil {
+		log.Printf("🔴 [POST] PublishNow - Failed to query connections: %v", err)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to decrypt access token",
+			"error": "Failed to query social connections",
 		})
 	}
-	accessToken := string(accessTokenBytes)
 
-	// Post to social media with retry
-	socialPoster := services.NewSocialPosterService()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-
-	result, err := socialPoster.PostWithRetry(ctx, &connection, &post, accessToken, 2)
-
-	// Update post status
-	if err != nil || !result.Success {
-		errorMsg := result.ErrorMessage
-		if errorMsg == "" && err != nil {
-			errorMsg = err.Error()
+	// Check if any connections found
+	if len(connections) == 0 {
+		// Provide detailed error with brand info for debugging
+		log.Printf("🔴 [POST] PublishNow - No %s connections found for brand %s (%s)", 
+			post.PlatformTarget, post.Brand.Name, post.BrandID)
+		
+		// Check if connections exist with different status (for better error message)
+		var allConnections []models.SocialConnection
+		db.Where("brand_id = ? AND platform = ?", post.BrandID, post.PlatformTarget).Find(&allConnections)
+		
+		if len(allConnections) > 0 {
+			// Connections exist but not in "connected" status
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error":   fmt.Sprintf("No active %s connection found for brand '%s'", post.PlatformTarget, post.Brand.Name),
+				"message": fmt.Sprintf("Found %d connection(s) but none are active. Please reconnect your %s page(s).", len(allConnections), post.PlatformTarget),
+				"brand_id": post.BrandID,
+			})
 		}
 
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error":   fmt.Sprintf("No %s pages connected to brand '%s'", post.PlatformTarget, post.Brand.Name),
+			"message": "Please connect your Facebook page(s) to this brand first",
+			"brand_id": post.BrandID,
+			"how_to_fix": "Go to Settings > Connect Accounts and connect your Facebook page to this brand",
+		})
+	}
+
+	log.Printf("🔵 [POST] PublishNow - Found %d %s connection(s) for brand %s", 
+		len(connections), post.PlatformTarget, post.Brand.Name)
+
+	// Post to social media
+	socialPoster := services.NewSocialPosterService()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute) // Extended for multiple pages
+	defer cancel()
+
+	// Track results for each page
+	type PostResult struct {
+		PageName       string `json:"page_name"`
+		PageID         string `json:"page_id"`
+		Success        bool   `json:"success"`
+		ExternalPostID string `json:"external_post_id,omitempty"`
+		Error          string `json:"error,omitempty"`
+	}
+	
+	var results []PostResult
+	var successCount, failCount int
+	var firstExternalID string
+
+	// Post to ALL connected pages
+	for _, connection := range connections {
+		// Decrypt access token
+		accessToken, err := connection.DecryptToken(h.jwtSecret)
+		if err != nil {
+			log.Printf("🔴 [POST] PublishNow - Failed to decrypt token for %s: %v", connection.AccountName, err)
+			results = append(results, PostResult{
+				PageName: connection.AccountName,
+				PageID:   connection.ProviderAccountID,
+				Success:  false,
+				Error:    "Failed to decrypt access token",
+			})
+			failCount++
+			continue
+		}
+
+		log.Printf("📤 [POST] PublishNow - Posting to page: %s (%s)", connection.AccountName, connection.ProviderAccountID)
+
+		result, err := socialPoster.PostWithRetry(ctx, &connection, &post, accessToken, 2)
+
+		if err != nil || !result.Success {
+			errorMsg := "Unknown error"
+			if result != nil && result.ErrorMessage != "" {
+				errorMsg = result.ErrorMessage
+			} else if err != nil {
+				errorMsg = err.Error()
+			}
+
+			log.Printf("❌ [POST] PublishNow - Failed to publish to %s: %v", connection.AccountName, errorMsg)
+			results = append(results, PostResult{
+				PageName: connection.AccountName,
+				PageID:   connection.ProviderAccountID,
+				Success:  false,
+				Error:    errorMsg,
+			})
+			failCount++
+		} else {
+			log.Printf("✅ [POST] PublishNow - Successfully posted to %s (External ID: %s)", 
+				connection.AccountName, result.ExternalPostID)
+			results = append(results, PostResult{
+				PageName:       connection.AccountName,
+				PageID:         connection.ProviderAccountID,
+				Success:        true,
+				ExternalPostID: result.ExternalPostID,
+			})
+			successCount++
+			
+			// Keep track of first successful external ID
+			if firstExternalID == "" {
+				firstExternalID = result.ExternalPostID
+			}
+		}
+	}
+
+	// Determine overall status
+	if successCount == 0 {
+		// All failed
+		errorMsg := fmt.Sprintf("Failed to publish to all %d page(s)", len(connections))
 		post.Status = "failed"
 		post.ErrorMessage = &errorMsg
 		post.RetryCount++
 		db.Save(&post)
 
-		log.Printf("❌ [POST] PublishNow - Failed to publish: %v", err)
+		log.Printf("❌ [POST] PublishNow - All pages failed for post %s", postUUID)
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":         "Failed to publish post",
-			"error_message": errorMsg,
+			"error":         errorMsg,
+			"results":       results,
+			"success_count": successCount,
+			"fail_count":    failCount,
 			"can_retry":     post.CanRetry(),
 		})
 	}
 
-	// Success - update post
+	// At least one succeeded - mark as posted
 	post.Status = "posted"
-	externalID := result.ExternalPostID
-	post.ExternalPostID = &externalID
+	post.ExternalPostID = &firstExternalID
 	post.ErrorMessage = nil
 	
 	if err := db.Save(&post).Error; err != nil {
 		log.Printf("⚠️ [POST] PublishNow - Post succeeded but failed to update database: %v", err)
 	}
 
-	log.Printf("✅ [POST] PublishNow - Post %s published successfully to %s (External ID: %s)", 
-		postUUID, post.PlatformTarget, externalID)
+	log.Printf("✅ [POST] PublishNow - Post %s published to %d/%d pages", 
+		postUUID, successCount, len(connections))
 
 	// Reload with relationships
 	db.Preload("Brand").First(&post, post.ID)
 
+	// Build response message
+	message := fmt.Sprintf("Post published successfully to %d page(s)", successCount)
+	if failCount > 0 {
+		message = fmt.Sprintf("Post published to %d of %d page(s). %d failed.", successCount, len(connections), failCount)
+	}
+
 	return c.JSON(fiber.Map{
-		"message":         "Post published successfully",
-		"post":            post,
-		"external_post_id": externalID,
-		"platform":        post.PlatformTarget,
+		"message":          message,
+		"post":             post,
+		"external_post_id": firstExternalID,
+		"platform":         post.PlatformTarget,
+		"results":          results,
+		"success_count":    successCount,
+		"fail_count":       failCount,
+		"total_pages":      len(connections),
 	})
 }
 

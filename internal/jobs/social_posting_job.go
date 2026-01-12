@@ -293,7 +293,7 @@ func (j *SocialPostingJob) refreshToken(ctx context.Context, connection *models.
 		connection.RefreshToken = encryptedRefreshToken
 		newExpiry := time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second)
 		connection.TokenExpiry = &newExpiry
-		connection.Status = "active"
+		connection.Status = models.ConnectionStatusConnected // Fixed: was "active", now uses correct constant
 
 		if err := db.Save(connection).Error; err != nil {
 			return "", fmt.Errorf("failed to save refreshed token: %w", err)

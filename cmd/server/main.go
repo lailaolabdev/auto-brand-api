@@ -379,7 +379,7 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	productHandler := handlers.NewProductHandler()
 	categoryHandler := handlers.NewCategoryHandler() // Product categories (multi-level)
 	hostImageHandler := handlers.NewHostImageHandler(s3Service) // Host/presenter images for AI generation
-	postHandler := handlers.NewPostHandler(aiService, geminiImageService) // Now with image regeneration
+	postHandler := handlers.NewPostHandler(aiService, geminiImageService, cfg.JWTSecret) // Now with image regeneration and multi-page publishing
 	socialHandler := handlers.NewSocialHandler(
 		cfg.JWTSecret, // Encryption key for tokens
 		facebookService,

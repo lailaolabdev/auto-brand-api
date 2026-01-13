@@ -457,8 +457,8 @@ func (s *AIService) RegenerateCaption(ctx context.Context, req *RegenerateCaptio
 	// Build regeneration prompt
 	prompt := s.buildRegenerationPrompt(req)
 
-	// Use Gemini Flash model
-	model := s.geminiClient.GenerativeModel("gemini-2.5-flash")
+	// Use configured Gemini model (defaults to gemini-2.0-flash)
+	model := s.geminiClient.GenerativeModel(s.model)
 	model.SetTemperature(0.8)
 	model.SetTopK(40)
 	model.SetTopP(0.95)
@@ -491,6 +491,7 @@ func (s *AIService) RegenerateCaption(ctx context.Context, req *RegenerateCaptio
 }
 
 // buildRegenerationPrompt builds the prompt for caption regeneration
+// UPDATED: Now includes professional 4-5 line format with hashtags for Lao market
 func (s *AIService) buildRegenerationPrompt(req *RegenerateCaptionRequest) string {
 	brandContext := ""
 	if req.Brand != nil {
@@ -502,40 +503,47 @@ Brand Information:
 `, req.Brand.Name, req.Brand.Industry, req.Brand.Tone)
 	}
 
-	platformGuidelines := ""
-	switch req.Platform {
-	case "instagram":
-		platformGuidelines = "Keep it engaging with emojis, use line breaks for readability, max 2200 characters."
-	case "facebook":
-		platformGuidelines = "Can be longer form, conversational tone, encourage engagement."
-	case "tiktok":
-		platformGuidelines = "Short, punchy, use trending phrases, max 150 characters."
-	default:
-		platformGuidelines = "Keep it engaging and platform-appropriate."
-	}
+	// Professional Lao format template
+	formatTemplate := `
+REQUIRED OUTPUT FORMAT (Professional Lao E-commerce Style):
 
-	prompt := fmt.Sprintf(`You are a social media content expert. A user wants you to improve their post caption.
+ແຖວ 1: ✨ [ຊື່ສິນຄ້າ/ແບຣນ] ✨ (ພ້ອມ emoji ດຶງດູດ)
+ແຖວ 2-3: ອະທິບາຍຜົນປະໂຫຍດ/ຄຸນສົມບັດຫຼັກ 2-3 ຂໍ້
+ແຖວ 4: 💰 ລາຄາ: [ລາຄາ] ກີບ (ຖ້າມີໂປຣໂມຊັ່ນໃຫ້ບອກ)
+ແຖວ 5: 📦 Call-to-action (ສັ່ງຊື້ດຽວນີ້, inbox ມາເລີຍ, ສົ່ງຟຣີ!)
+ແຖວ 6-7: 6-8 hashtag ພາສາລາວທີ່ກ່ຽວຂ້ອງ
+
+ກົດລະບຽບສຳຄັນ:
+- ຂຽນ 4-5 ແຖວເນື້ອຫາ + hashtag (ບໍ່ແມ່ນແຖວດຽວສັ້ນໆ!)
+- ໃສ່ emoji 4-6 ອັນ ກະຈາຍໃນເນື້ອຫາ (✨💄💕🔥📦💰)
+- ໃສ່ hashtag ລາວ 6-8 ອັນ (#ສິນຄ້າລາວ #ຂອງແທ້ #ສົ່ງຟຣີ)
+- ຂຽນແບບຄົນລາວຂາຍເຄື່ອງໃນ Facebook ແທ້ໆ
+- ຕ້ອງມີ call-to-action ສະເໝີ
+- ຫ້າມຂຽນສັ້ນເກີນໄປ!`
+
+	prompt := fmt.Sprintf(`ທ່ານເປັນນັກການຕະຫຼາດໂຊຊຽວມີເດຍມືອາຊີບສຳລັບຕະຫຼາດລາວ.
 
 %s
 
-Content Theme: %s
+ຫົວຂໍ້ເນື້ອຫາ: %s
 Platform: %s
-Platform Guidelines: %s
 
-ORIGINAL CAPTION:
+ຄຳບັນຍາຍເກົ່າ:
 "%s"
 
-USER FEEDBACK (what they want changed):
+ຄຳຕິຊົມຈາກຜູ້ໃຊ້ (ສິ່ງທີ່ຕ້ອງການປ່ຽນແປງ):
 "%s"
 
-Based on the user's feedback, generate an improved caption. 
-- Address the user's specific feedback
-- Maintain the same general theme and message
-- Keep the brand's tone of voice
-- Follow platform best practices
+%s
 
-IMPORTANT: Return ONLY the new caption text, nothing else. No explanations or prefixes.
-`, brandContext, req.Theme, req.Platform, platformGuidelines, req.OriginalCaption, req.Feedback)
+ໂດຍອີງໃສ່ຄຳຕິຊົມຂອງຜູ້ໃຊ້, ສ້າງຄຳບັນຍາຍໃໝ່ທີ່ດີຂຶ້ນ:
+- ຕອບສະໜອງຕາມຄຳຕິຊົມຂອງຜູ້ໃຊ້ໂດຍສະເພາະ
+- ຮັກສາຫົວຂໍ້ ແລະ ຂໍ້ຄວາມຫຼັກຄືເກົ່າ
+- ໃຊ້ນ້ຳສຽງຂອງແບຣນ
+- ຕ້ອງເປັນ 4-5 ແຖວ + hashtag (ບໍ່ແມ່ນແຖວດຽວ!)
+
+ສຳຄັນ: ສົ່ງຄືນພຽງຄຳບັນຍາຍໃໝ່ເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.
+`, brandContext, req.Theme, req.Platform, req.OriginalCaption, req.Feedback, formatTemplate)
 
 	return prompt
 }

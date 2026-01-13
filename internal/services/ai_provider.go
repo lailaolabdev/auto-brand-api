@@ -151,100 +151,130 @@ func AnalyzeCaption(caption string) *CaptionAnalysis {
 
 // BuildImagePromptFromCaption creates a detailed image generation prompt
 // based on the generated caption and product context
+// ENHANCED: Includes Lao text overlays for professional e-commerce style
 func BuildImagePromptFromCaption(caption string, productName, productImageURL, brandName string, analysis *CaptionAnalysis) string {
 	var promptParts []string
 
-	// Base instruction
-	promptParts = append(promptParts, "Create a professional social media promotional image")
+	// Base instruction - emphasize Lao/Thai e-commerce style
+	promptParts = append(promptParts, 
+		"Create a professional Thai/Lao e-commerce promotional image for Facebook/Instagram",
+		"Style: Professional online shop aesthetic with text overlays",
+	)
 
 	// Product focus
 	if productName != "" {
-		promptParts = append(promptParts, fmt.Sprintf("featuring %s product", productName))
+		promptParts = append(promptParts, fmt.Sprintf("Main subject: %s product prominently displayed", productName))
 	}
 
 	// Style based on message type
 	switch analysis.MessageType {
 	case "promotion":
 		promptParts = append(promptParts,
-			"with vibrant promotional style",
-			"eye-catching sale/discount design",
-			"bold colors suggesting urgency",
+			"Design style: Vibrant promotional sale banner",
+			"Eye-catching sale/discount design with urgency feel",
+			"Bold red/yellow promotional colors",
 		)
 		if analysis.DiscountPercent != "" {
 			promptParts = append(promptParts,
-				fmt.Sprintf("prominently display '%s OFF' text", analysis.DiscountPercent),
+				fmt.Sprintf("CRITICAL: Include large '%s OFF' sale badge in red/gold", analysis.DiscountPercent),
 			)
 		}
 	case "new_product":
 		promptParts = append(promptParts,
-			"with fresh, modern design",
-			"'NEW' badge or banner",
-			"clean, minimalist layout",
+			"Design style: Fresh product launch announcement",
+			"Include 'NEW' or 'ໃໝ່' badge/banner",
+			"Clean, modern, minimalist layout",
 		)
 	case "quality":
 		promptParts = append(promptParts,
-			"with premium, luxurious feel",
-			"elegant composition",
-			"high-end product photography style",
+			"Design style: Premium luxury product showcase",
+			"Elegant composition with high-end feel",
+			"Professional photography aesthetic",
 		)
 	case "educational":
 		promptParts = append(promptParts,
-			"with informative, clear design",
-			"easy to read layout",
-			"helpful visual cues",
+			"Design style: Informative product feature highlight",
+			"Clear, easy to read layout",
+			"Helpful visual cues and icons",
 		)
 	default:
 		promptParts = append(promptParts,
-			"with professional, clean design",
-			"appealing product showcase",
+			"Design style: Professional product showcase",
+			"Clean, appealing composition",
 		)
 	}
 
 	// Color scheme
 	if len(analysis.SuggestedColors) > 0 {
 		colorStr := strings.Join(analysis.SuggestedColors, ", ")
-		promptParts = append(promptParts, fmt.Sprintf("using %s color scheme", colorStr))
+		promptParts = append(promptParts, fmt.Sprintf("Color scheme: %s tones", colorStr))
 	}
 
 	// Visual elements
 	for _, element := range analysis.VisualElements {
 		switch element {
 		case "sparkle_effects":
-			promptParts = append(promptParts, "add sparkle/shine effects")
+			promptParts = append(promptParts, "Add sparkle/shine effects around product")
 		case "celebration_elements":
-			promptParts = append(promptParts, "include celebration elements like confetti")
+			promptParts = append(promptParts, "Include celebration elements like confetti, stars")
 		case "discount_badge":
-			promptParts = append(promptParts, "include a prominent discount badge")
+			promptParts = append(promptParts, "Include prominent discount/sale badge")
 		case "new_badge":
-			promptParts = append(promptParts, "include a 'NEW' badge")
+			promptParts = append(promptParts, "Include 'NEW' / 'ໃໝ່' badge")
 		case "quality_seal":
-			promptParts = append(promptParts, "include quality/premium seal")
+			promptParts = append(promptParts, "Include quality/100% authentic seal")
 		}
 	}
 
-	// Text overlays (Lao text)
-	if len(analysis.TextOverlays) > 0 && len(analysis.TextOverlays) <= 2 {
-		// Limit to 2 text overlays to avoid cluttering
-		textStr := strings.Join(analysis.TextOverlays[:min(2, len(analysis.TextOverlays))], "', '")
-		promptParts = append(promptParts, fmt.Sprintf("with Lao text overlay: '%s'", textStr))
+	// ============================================================
+	// CRITICAL: Lao Text Overlays for Professional E-commerce
+	// ============================================================
+	promptParts = append(promptParts,
+		"",
+		"IMPORTANT - Include Lao language text overlays on the image:",
+	)
+
+	// Product name as text overlay
+	if productName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("1. Product name: '%s' in elegant font at top", productName))
 	}
 
-	// Brand consistency
+	// Brand name
 	if brandName != "" {
-		promptParts = append(promptParts, fmt.Sprintf("suitable for %s brand", brandName))
+		promptParts = append(promptParts, fmt.Sprintf("2. Brand name: '%s' in professional placement", brandName))
 	}
+
+	// Price tag from caption analysis
+	if len(analysis.TextOverlays) > 0 {
+		for i, overlay := range analysis.TextOverlays {
+			if i >= 2 {
+				break // Limit to 2 additional overlays
+			}
+			promptParts = append(promptParts, fmt.Sprintf("%d. Text: '%s'", i+3, overlay))
+		}
+	}
+
+	// Add price banner instruction
+	promptParts = append(promptParts,
+		"Include price banner: '💰 ລາຄາ XXX ກີບ' in red/gold eye-catching style",
+		"Include CTA text: '📦 ສົ່ງຟຣີທົ່ວລາວ' (Free shipping)",
+	)
 
 	// Technical specifications
 	promptParts = append(promptParts,
-		"Square format (1:1 ratio) for social media",
-		"High resolution, sharp details",
-		"Professional lighting",
-		"Clean background that doesn't distract from product",
+		"",
+		"Technical specs:",
+		"- Square format 1:1 (1080x1080px) for Instagram/Facebook",
+		"- High resolution, sharp details",
+		"- Professional studio lighting",
+		"- Clean gradient background that complements product",
+		"- Text must be clearly readable",
 	)
 
 	// Negative guidance
 	promptParts = append(promptParts,
-		"Avoid: blurry, low quality, watermarks, text errors, cluttered design",
+		"",
+		"AVOID: blurry images, low quality, watermarks, misspelled text, cluttered design, cartoon style",
 	)
 
 	return strings.Join(promptParts, ". ")

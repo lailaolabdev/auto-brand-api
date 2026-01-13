@@ -95,6 +95,7 @@ func Migrate() error {
 		&models.ContentPlanPricing{},       // Content plan pricing (LAK, THB, USD)
 		&models.PromptTemplate{},           // AI prompt templates (Lao-focused)
 		&models.HostImage{},                // Brand presenter/host images
+		&models.PostConversation{},         // Chat-based post regeneration history
 	)
 
 	if err != nil {

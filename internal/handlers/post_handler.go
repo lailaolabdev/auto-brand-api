@@ -1368,3 +1368,359 @@ func (h *PostHandler) RetryFailedPost(c *fiber.Ctx) error {
 		"post":    post,
 	})
 }
+
+// ============================================================================
+// CHAT-BASED REGENERATION API
+// ============================================================================
+
+// ChatMessageRequest represents a user message in the regeneration chat
+type ChatMessageRequest struct {
+	Message string `json:"message"` // User's request (e.g., "Add price", "Make it longer")
+}
+
+// SendChatMessage handles chat-based content regeneration
+// POST /posts/:id/chat
+func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
+	startTime := time.Now()
+	log.Printf("🔵 [POST_CHAT] SendChatMessage - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	var req ChatMessageRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	if req.Message == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Message is required",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Find post with brand
+	var post models.Post
+	if err := db.Preload("Brand").
+		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Check if already approved
+	if post.ApprovalStatus == models.ApprovalStatusApproved {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Cannot modify an approved post. Please unapprove first.",
+		})
+	}
+
+	// Save user message to conversation history
+	userConv := models.PostConversation{
+		PostID:  postUUID,
+		Role:    models.RoleUser,
+		Message: req.Message,
+	}
+	db.Create(&userConv)
+
+	// Analyze what user wants to change
+	changeIntent := h.analyzeChangeIntent(req.Message)
+	log.Printf("🔍 [POST_CHAT] Intent analysis: text=%v, image=%v", changeIntent.ChangeText, changeIntent.ChangeImage)
+
+	// Store previous content
+	previousCaption := post.Caption
+	previousImageURL := post.ImageURL
+
+	// Generate new content based on intent
+	ctx := context.Background()
+	newCaption := post.Caption
+	newImageURL := post.ImageURL
+	var aiResponse string
+	processingMs := 0
+
+	// Regenerate text if requested
+	if changeIntent.ChangeText && h.aiService != nil {
+		regeneratedCaption, err := h.aiService.RegenerateCaption(ctx, &services.RegenerateCaptionRequest{
+			Brand:           &post.Brand,
+			OriginalCaption: post.Caption,
+			Feedback:        req.Message,
+			Theme:           post.Theme,
+			Platform:        post.PlatformTarget,
+		})
+		if err != nil {
+			log.Printf("⚠️ [POST_CHAT] Text regeneration failed: %v", err)
+			aiResponse = "ຂໍອະໄພ, ການສ້າງຂໍ້ຄວາມໃໝ່ບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່ອີກຄັ້ງ."
+		} else {
+			newCaption = regeneratedCaption
+			post.CaptionStatus = models.GenerationStatusSuccess
+		}
+	}
+
+	// Regenerate image if requested
+	if changeIntent.ChangeImage && h.geminiImageService != nil {
+		log.Printf("🎨 [POST_CHAT] Regenerating image with request: %s", req.Message)
+		
+		imagePrompt := fmt.Sprintf(`Generate a professional product image for Facebook/Instagram.
+Product/Caption: %s
+Brand: %s
+User request: %s
+
+IMPORTANT: Include Lao language text overlays on the image:
+- Product name prominently displayed
+- Price if mentioned in caption
+- Brand name
+- Professional e-commerce styling`,
+			newCaption, post.Brand.Name, req.Message)
+
+		var referenceURLs []string
+		if previousImageURL != "" {
+			referenceURLs = append(referenceURLs, previousImageURL)
+		}
+
+		result, err := h.geminiImageService.RegenerateImage(imagePrompt, req.Message, referenceURLs)
+		if err != nil {
+			log.Printf("⚠️ [POST_CHAT] Image regeneration failed: %v", err)
+			post.ImageStatus = models.GenerationStatusFailed
+			failReason := fmt.Sprintf("Image regeneration failed: %v", err)
+			post.ImageFailReason = &failReason
+		} else {
+			newImageURL = result.ImageURL
+			post.ImageStatus = models.GenerationStatusSuccess
+			post.ImageSource = models.ImageSourceAIGenerated
+			post.ImageFailReason = nil
+		}
+	}
+
+	// Build AI response message
+	if changeIntent.ChangeText && changeIntent.ChangeImage {
+		aiResponse = "✅ ອັບເດດຂໍ້ຄວາມ ແລະ ຮູບພາບແລ້ວ!"
+	} else if changeIntent.ChangeText {
+		aiResponse = "✅ ອັບເດດຂໍ້ຄວາມແລ້ວ!"
+	} else if changeIntent.ChangeImage {
+		if post.ImageStatus == models.GenerationStatusFailed {
+			aiResponse = "⚠️ ການສ້າງຮູບໃໝ່ບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່ ຫຼື ອັບໂຫຼດຮູບເອງ."
+		} else {
+			aiResponse = "✅ ສ້າງຮູບໃໝ່ແລ້ວ!"
+		}
+	} else {
+		aiResponse = "ກະລຸນາບອກວ່າຕ້ອງການປ່ຽນແປງຫຍັງ? ຕົວຢ່າງ: 'ເພີ່ມລາຄາ', 'ເພີ່ມ hashtag', 'ປ່ຽນຮູບ'"
+	}
+
+	processingMs = int(time.Since(startTime).Milliseconds())
+
+	// Save AI response to conversation history
+	assistantConv := models.PostConversation{
+		PostID:            postUUID,
+		Role:              models.RoleAssistant,
+		Message:           aiResponse,
+		GeneratedCaption:  &newCaption,
+		GeneratedImageURL: &newImageURL,
+		ConversationType:  h.getConversationType(changeIntent),
+		ProcessingTimeMs:  processingMs,
+	}
+	db.Create(&assistantConv)
+
+	// Save regeneration history
+	if changeIntent.ChangeText || changeIntent.ChangeImage {
+		regeneration := models.PostRegeneration{
+			PostID:           post.ID,
+			Feedback:         req.Message,
+			PreviousCaption:  previousCaption,
+			PreviousImageURL: previousImageURL,
+			NewCaption:       newCaption,
+			NewImageURL:      newImageURL,
+			RegenerateText:   changeIntent.ChangeText,
+			RegenerateImage:  changeIntent.ChangeImage,
+		}
+		db.Create(&regeneration)
+	}
+
+	// Update post
+	post.Caption = newCaption
+	post.ImageURL = newImageURL
+	post.LastFeedback = &req.Message
+	post.RegenerateCount++
+	db.Save(&post)
+
+	log.Printf("✅ [POST_CHAT] Chat processed in %dms", processingMs)
+
+	return c.JSON(fiber.Map{
+		"conversation": fiber.Map{
+			"user_message": userConv,
+			"ai_response":  assistantConv,
+		},
+		"post": post,
+		"changes": fiber.Map{
+			"text_changed":  changeIntent.ChangeText,
+			"image_changed": changeIntent.ChangeImage,
+		},
+		"processing_time_ms": processingMs,
+	})
+}
+
+// ChangeIntent represents what the user wants to change
+type ChangeIntent struct {
+	ChangeText  bool
+	ChangeImage bool
+}
+
+// analyzeChangeIntent determines what the user wants to change based on their message
+func (h *PostHandler) analyzeChangeIntent(message string) ChangeIntent {
+	intent := ChangeIntent{
+		ChangeText:  false,
+		ChangeImage: false,
+	}
+
+	// Keywords for text changes
+	textKeywords := []string{
+		"caption", "text", "ຂໍ້ຄວາມ", "hashtag", "price", "ລາຄາ", 
+		"longer", "shorter", "ຍາວ", "ສັ້ນ", "emoji", "professional",
+		"add", "ເພີ່ມ", "remove", "ເອົາອອກ", "change", "ປ່ຽນ",
+		"make it", "cta", "call-to-action", "promo", "ໂປຣໂມ",
+	}
+
+	// Keywords for image changes
+	imageKeywords := []string{
+		"image", "ຮູບ", "picture", "photo", "style", "ສະໄຕລ໌",
+		"background", "ພື້ນຫຼັງ", "color", "ສີ", "generate new image",
+		"new image", "ຮູບໃໝ່", "regenerate image", "change image",
+		"text on image", "ຂໍ້ຄວາມໃນຮູບ", "overlay", "banner",
+	}
+
+	messageLower := message
+
+	// Check for text keywords
+	for _, keyword := range textKeywords {
+		if containsIgnoreCase(messageLower, keyword) {
+			intent.ChangeText = true
+			break
+		}
+	}
+
+	// Check for image keywords
+	for _, keyword := range imageKeywords {
+		if containsIgnoreCase(messageLower, keyword) {
+			intent.ChangeImage = true
+			break
+		}
+	}
+
+	// If nothing detected, default to text change
+	if !intent.ChangeText && !intent.ChangeImage {
+		intent.ChangeText = true
+	}
+
+	return intent
+}
+
+// containsIgnoreCase checks if s contains substr (case-insensitive)
+func containsIgnoreCase(s, substr string) bool {
+	return len(s) >= len(substr) && 
+		(s == substr || 
+		 len(s) > 0 && len(substr) > 0 && 
+		 (s[0:len(substr)] == substr || containsIgnoreCase(s[1:], substr)))
+}
+
+// getConversationType returns the conversation type based on intent
+func (h *PostHandler) getConversationType(intent ChangeIntent) string {
+	if intent.ChangeText && intent.ChangeImage {
+		return models.ConvTypeBoth
+	} else if intent.ChangeImage {
+		return models.ConvTypeImageOnly
+	}
+	return models.ConvTypeTextOnly
+}
+
+// GetChatHistory returns the conversation history for a post
+// GET /posts/:id/chat
+func (h *PostHandler) GetChatHistory(c *fiber.Ctx) error {
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify user owns this post's brand
+	var post models.Post
+	if err := db.Preload("Brand").
+		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Get conversation history
+	var conversations []models.PostConversation
+	db.Where("post_id = ?", postUUID).Order("created_at ASC").Find(&conversations)
+
+	// Get quick action suggestions
+	quickActions := models.GetQuickActionSuggestions()
+
+	return c.JSON(fiber.Map{
+		"post":          post,
+		"conversations": conversations,
+		"quick_actions": quickActions,
+	})
+}
+
+// ClearChatHistory clears the conversation history for a post
+// DELETE /posts/:id/chat
+func (h *PostHandler) ClearChatHistory(c *fiber.Ctx) error {
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify user owns this post's brand
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Delete conversation history
+	result := db.Where("post_id = ?", postUUID).Delete(&models.PostConversation{})
+	
+	return c.JSON(fiber.Map{
+		"message": fmt.Sprintf("Cleared %d conversation messages", result.RowsAffected),
+	})
+}

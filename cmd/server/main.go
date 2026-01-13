@@ -605,6 +605,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Post("/:id/retry", postHandler.RetryFailedPost)                      // Retry failed post
 	posts.Post("/:id/retry-image", postHandler.RetryImageGeneration)           // Retry only image generation
 	posts.Post("/:id/upload-image", postHandler.UploadPostImage)               // Upload user's own image
+	posts.Get("/:id/chat", postHandler.GetChatHistory)                         // Get chat history for post
+	posts.Post("/:id/chat", postHandler.SendChatMessage)                       // Chat-based regeneration
+	posts.Delete("/:id/chat", postHandler.ClearChatHistory)                    // Clear chat history
 	posts.Delete("/:id", postHandler.DeletePost)
 
 	// Instant post session management endpoints

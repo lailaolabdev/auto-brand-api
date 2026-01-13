@@ -3,6 +3,9 @@ package handlers
 import (
 	"fmt"
 	"log"
+	"mime/multipart"
+	"strconv"
+	"sync"
 
 	"github.com/digital-artisan/auto-brand-api/internal/database"
 	"github.com/digital-artisan/auto-brand-api/internal/middleware"
@@ -483,4 +486,201 @@ func GetHostImageGuidance() map[string]interface{} {
 			"english": "💰 Reference images don't increase AI cost - they're just input context for better results",
 		},
 	}
+}
+
+// UploadMultipleHostImages uploads multiple host/presenter images at once
+// POST /api/v1/brands/:id/host-images/upload-multiple
+// Accepts multipart form with:
+// - images[]: multiple image files (max 5)
+// - default_index: index of the default image (0-based, default: 0)
+func (h *HostImageHandler) UploadMultipleHostImages(c *fiber.Ctx) error {
+	log.Printf("🔵 [HOST_IMAGE] UploadMultipleHostImages - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	brandIDParam := c.Params("id")
+	brandUUID, err := ResolveBrandID(c, brandIDParam)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fmt.Sprintf("Invalid brand ID: %v", err),
+		})
+	}
+
+	// Verify brand ownership
+	db := database.GetDB()
+	var brand models.BrandProfile
+	if err := db.Where("id = ? AND user_id = ?", brandUUID, userID).First(&brand).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Brand not found or access denied",
+		})
+	}
+
+	// Check current image count
+	var existingCount int64
+	db.Model(&models.HostImage{}).Where("brand_id = ? AND is_active = true", brandUUID).Count(&existingCount)
+
+	// Get default_index from form (default: 0 = first image is default)
+	defaultIndexStr := c.FormValue("default_index", "0")
+	defaultIndex, err := strconv.Atoi(defaultIndexStr)
+	if err != nil || defaultIndex < 0 {
+		defaultIndex = 0
+	}
+
+	// Get all files from the multipart form
+	form, err := c.MultipartForm()
+	if err != nil {
+		log.Printf("🔴 [HOST_IMAGE] UploadMultipleHostImages - Failed to parse form: %v", err)
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid form data",
+		})
+	}
+
+	files := form.File["images"]
+	if len(files) == 0 {
+		files = form.File["images[]"]
+		if len(files) == 0 {
+			files = form.File["file"]
+		}
+	}
+
+	if len(files) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "No images provided. Use 'images' field for multiple images.",
+		})
+	}
+
+	// Check if adding these would exceed limit
+	remainingSlots := MaxHostImagesPerBrand - int(existingCount)
+	if remainingSlots <= 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error":       fmt.Sprintf("Maximum %d host/presenter images allowed per brand", MaxHostImagesPerBrand),
+			"max_allowed": MaxHostImagesPerBrand,
+			"current":     existingCount,
+		})
+	}
+
+	// Limit files to remaining slots
+	if len(files) > remainingSlots {
+		files = files[:remainingSlots]
+	}
+
+	// Ensure default_index is valid
+	if defaultIndex >= len(files) {
+		defaultIndex = 0
+	}
+
+	log.Printf("🔵 [HOST_IMAGE] UploadMultipleHostImages - Uploading %d images for brand %s (default_index: %d)",
+		len(files), brandUUID, defaultIndex)
+
+	// Upload all images to S3 in parallel
+	type uploadResult struct {
+		Index    int
+		URL      string
+		Error    error
+		Filename string
+	}
+
+	results := make([]uploadResult, len(files))
+	var wg sync.WaitGroup
+	var uploadErrors []string
+
+	folder := "host-images/" + brandUUID.String()
+
+	for i, file := range files {
+		wg.Add(1)
+		go func(idx int, fileHeader *multipart.FileHeader) {
+			defer wg.Done()
+
+			_, url, err := h.s3Service.UploadFile(fileHeader, folder)
+			if err != nil {
+				results[idx] = uploadResult{Index: idx, Error: fmt.Errorf("failed to upload: %w", err), Filename: fileHeader.Filename}
+				return
+			}
+
+			results[idx] = uploadResult{Index: idx, URL: url, Filename: fileHeader.Filename}
+		}(i, file)
+	}
+
+	wg.Wait()
+
+	// Create host image records for successful uploads
+	var savedImages []models.HostImage
+	var defaultImageURL string
+
+	// If there are existing images and we're uploading new ones, don't auto-set default
+	// unless explicitly requested
+	shouldSetDefault := existingCount == 0
+
+	for i, result := range results {
+		if result.Error != nil {
+			uploadErrors = append(uploadErrors, fmt.Sprintf("Image %d: %v", i+1, result.Error))
+			continue
+		}
+
+		// Determine if this image should be default
+		isDefault := shouldSetDefault && (i == defaultIndex)
+
+		// If we're setting a new default, unset other defaults first
+		if isDefault && existingCount > 0 {
+			db.Model(&models.HostImage{}).Where("brand_id = ?", brandUUID).Update("is_default", false)
+		}
+
+		hostImage := models.HostImage{
+			ID:          uuid.New(),
+			BrandID:     brandUUID,
+			Name:        "",       // No name needed - simplified
+			ImageURL:    result.URL,
+			ImageType:   "presenter",
+			Description: "",
+			Gender:      "",
+			AgeRange:    "",
+			IsDefault:   isDefault,
+			IsActive:    true,
+		}
+
+		if err := db.Create(&hostImage).Error; err != nil {
+			uploadErrors = append(uploadErrors, fmt.Sprintf("Image %d: failed to save to database", i+1))
+			continue
+		}
+
+		savedImages = append(savedImages, hostImage)
+
+		if isDefault {
+			defaultImageURL = result.URL
+		}
+	}
+
+	// If no default was set but we have images, set first one as default
+	if defaultImageURL == "" && len(savedImages) > 0 {
+		savedImages[0].IsDefault = true
+		db.Model(&savedImages[0]).Update("is_default", true)
+		defaultImageURL = savedImages[0].ImageURL
+	}
+
+	log.Printf("✅ [HOST_IMAGE] UploadMultipleHostImages - Saved %d images for brand %s",
+		len(savedImages), brandUUID)
+
+	// Count final total
+	var finalCount int64
+	db.Model(&models.HostImage{}).Where("brand_id = ? AND is_active = true", brandUUID).Count(&finalCount)
+
+	response := fiber.Map{
+		"success":           len(uploadErrors) == 0,
+		"host_images":       savedImages,
+		"default_image_url": defaultImageURL,
+		"total_uploaded":    len(savedImages),
+		"total_images":      finalCount,
+		"max_allowed":       MaxHostImagesPerBrand,
+		"remaining":         MaxHostImagesPerBrand - int(finalCount),
+	}
+
+	if len(uploadErrors) > 0 {
+		response["errors"] = uploadErrors
+		response["partial_success"] = len(savedImages) > 0
+	}
+
+	return c.JSON(response)
 }

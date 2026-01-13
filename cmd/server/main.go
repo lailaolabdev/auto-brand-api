@@ -471,7 +471,8 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Get("/current/products/for-selection", brandSetupHandler.GetProductsForSelection)
 
 	// Host/Presenter images (for AI content generation with real hosts)
-	brands.Post("/:id/host-images", hostImageHandler.UploadHostImage)                          // Upload host image
+	brands.Post("/:id/host-images", hostImageHandler.UploadHostImage)                          // Upload single host image
+	brands.Post("/:id/host-images/upload-multiple", hostImageHandler.UploadMultipleHostImages) // Upload multiple host images at once
 	brands.Get("/:id/host-images", hostImageHandler.ListHostImages)                            // List host images
 	brands.Patch("/:id/host-images/:imageId/default", hostImageHandler.SetDefaultHostImage)   // Set default host
 	brands.Delete("/:id/host-images/:imageId", hostImageHandler.DeleteHostImage)              // Delete host image

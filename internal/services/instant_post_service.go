@@ -280,8 +280,11 @@ The content should:
 		platform,
 	)
 
-	// Use Gemini to generate content
-	model := s.aiService.geminiClient.GenerativeModel("gemini-2.0-flash")
+	// Use Gemini to generate content - NO hardcoded model! Use configured model from AIService
+	model := s.aiService.GetGenerativeModel()
+	if model == nil {
+		return nil, fmt.Errorf("AI service not properly initialized - GEMINI_MODEL must be configured in .env")
+	}
 	model.SetTemperature(0.9)
 	model.SetTopK(40)
 	model.SetTopP(0.95)

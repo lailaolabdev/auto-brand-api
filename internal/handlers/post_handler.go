@@ -597,19 +597,51 @@ func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
 	if req.RegenerateImage && h.geminiImageService != nil {
 		log.Printf("🎨 [POST] Regenerating image with feedback: %s", req.Feedback)
 		
-		// Build image prompt with feedback
-		imagePrompt := fmt.Sprintf(`Generate a product image for %s.
-Brand: %s
-Theme: %s
-Feedback from user: %s
+		// Fetch product info for better image generation
+		productName := ""
+		productPrice := ""
+		productImageURL := ""
+		var products []models.Product
+		db.Where("brand_id = ? AND status = ?", post.BrandID, "active").
+			Order("created_at DESC").
+			Limit(1).
+			Find(&products)
+		if len(products) > 0 {
+			productName = products[0].GetDisplayName()
+			productPrice = products[0].GetFormattedPrice()
+			if products[0].ImageURL != nil {
+				productImageURL = *products[0].ImageURL
+			}
+		}
+		
+		// Analyze caption and build professional image prompt
+		captionAnalysis := services.AnalyzeCaption(newCaption)
+		baseImagePrompt := services.BuildImagePromptFromCaption(
+			newCaption,
+			productName,
+			productPrice,
+			productImageURL,
+			post.Brand.Name,
+			captionAnalysis,
+		)
+		
+		// Append user's specific feedback
+		imagePrompt := fmt.Sprintf(`%s
 
-Create a high-quality, professional image suitable for Facebook marketing.`,
-			newCaption, post.Brand.Name, post.Theme, req.Feedback)
+User feedback: %s
+Theme: %s
+
+IMPORTANT: Follow the user's feedback while maintaining professional e-commerce styling.`,
+			baseImagePrompt, req.Feedback, post.Theme)
 
 		// Collect reference images
 		var referenceURLs []string
 		if previousImageURL != "" {
 			referenceURLs = append(referenceURLs, previousImageURL)
+		}
+		// Add product image as reference
+		if productImageURL != "" {
+			referenceURLs = append(referenceURLs, productImageURL)
 		}
 		
 		// Generate new image
@@ -771,14 +803,32 @@ func (h *PostHandler) RetryImageGeneration(c *fiber.Ctx) error {
 
 	log.Printf("🎨 [POST] Retrying image generation for post %s", postID)
 
+	// Try to get product info for better image generation
+	productName := ""
+	productPrice := ""
+	productImageURL := ""
+	var products []models.Product
+	database.GetDB().Where("brand_id = ? AND status = ?", post.BrandID, "active").
+		Order("created_at DESC").
+		Limit(1).
+		Find(&products)
+	if len(products) > 0 {
+		productName = products[0].GetDisplayName()
+		productPrice = products[0].GetFormattedPrice()
+		if products[0].ImageURL != nil {
+			productImageURL = *products[0].ImageURL
+		}
+	}
+
 	// Analyze caption to build image prompt
 	captionAnalysis := services.AnalyzeCaption(post.Caption)
 	
-	// Build image prompt from caption
+	// Build image prompt from caption with product info
 	imagePrompt := services.BuildImagePromptFromCaption(
 		post.Caption,
-		"", // productName (could fetch from brand)
-		"",
+		productName,
+		productPrice,
+		productImageURL,
 		post.Brand.Name,
 		captionAnalysis,
 	)
@@ -1475,21 +1525,49 @@ func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
 	if changeIntent.ChangeImage && h.geminiImageService != nil {
 		log.Printf("🎨 [POST_CHAT] Regenerating image with request: %s", req.Message)
 		
-		imagePrompt := fmt.Sprintf(`Generate a professional product image for Facebook/Instagram.
-Product/Caption: %s
-Brand: %s
-User request: %s
+		// Fetch product info for better image generation
+		productName := ""
+		productPrice := ""
+		productImageURL := ""
+		var products []models.Product
+		db.Where("brand_id = ? AND status = ?", post.BrandID, "active").
+			Order("created_at DESC").
+			Limit(1).
+			Find(&products)
+		if len(products) > 0 {
+			productName = products[0].GetDisplayName()
+			productPrice = products[0].GetFormattedPrice()
+			if products[0].ImageURL != nil {
+				productImageURL = *products[0].ImageURL
+			}
+		}
+		
+		// Analyze caption and build professional image prompt
+		captionAnalysis := services.AnalyzeCaption(newCaption)
+		baseImagePrompt := services.BuildImagePromptFromCaption(
+			newCaption,
+			productName,
+			productPrice,
+			productImageURL,
+			post.Brand.Name,
+			captionAnalysis,
+		)
+		
+		// Append user's specific request
+		imagePrompt := fmt.Sprintf(`%s
 
-IMPORTANT: Include Lao language text overlays on the image:
-- Product name prominently displayed
-- Price if mentioned in caption
-- Brand name
-- Professional e-commerce styling`,
-			newCaption, post.Brand.Name, req.Message)
+User's specific request: %s
+
+IMPORTANT: Follow the user's request while maintaining professional e-commerce styling.`,
+			baseImagePrompt, req.Message)
 
 		var referenceURLs []string
 		if previousImageURL != "" {
 			referenceURLs = append(referenceURLs, previousImageURL)
+		}
+		// Add product image as reference if available
+		if productImageURL != "" {
+			referenceURLs = append(referenceURLs, productImageURL)
 		}
 
 		result, err := h.geminiImageService.RegenerateImage(imagePrompt, req.Message, referenceURLs)

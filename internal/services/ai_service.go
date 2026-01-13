@@ -64,14 +64,14 @@ func (s *AIService) GetAPIKey() string {
 }
 
 // NewAIService creates a new AI service instance using Gemini API key
+// IMPORTANT: Both apiKey and model must be provided - NO hardcoded defaults!
 func NewAIService(apiKey, model string) (*AIService, error) {
 	if apiKey == "" {
-		log.Println("⚠️ GEMINI_API_KEY not configured. AI generation will not work.")
-		return &AIService{apiKey: "", model: model, rateLimiter: &aiRateLimiter{minInterval: 3 * time.Second}}, nil
+		return nil, fmt.Errorf("GEMINI_API_KEY is required - cannot create AI service without API key")
 	}
 
 	if model == "" {
-		model = "gemini-2.0-flash" // Default to Nano Banana model
+		return nil, fmt.Errorf("GEMINI_MODEL is required - NO hardcoded defaults allowed. Set GEMINI_MODEL in .env")
 	}
 
 	ctx := context.Background()
@@ -89,6 +89,14 @@ func NewAIService(apiKey, model string) (*AIService, error) {
 		geminiClient: client,
 		rateLimiter:  &aiRateLimiter{minInterval: 3 * time.Second},
 	}, nil
+}
+
+// GetGenerativeModel returns a GenerativeModel instance using the configured model
+func (s *AIService) GetGenerativeModel() *genai.GenerativeModel {
+	if s.geminiClient == nil {
+		return nil
+	}
+	return s.geminiClient.GenerativeModel(s.model)
 }
 
 // ContentGenerationRequest represents a content generation request
@@ -178,10 +186,15 @@ func (s *AIService) GenerateContent(ctx context.Context, req *ContentGenerationR
 }
 
 // GenerateText generates text content from a simple prompt (for content plans)
+// Production-ready with detailed error logging for debugging
 func (s *AIService) GenerateText(ctx context.Context, prompt string) (string, error) {
 	if s.geminiClient == nil {
+		log.Printf("🔴 [AI_TEXT] ERROR: Gemini client not initialized - missing GEMINI_API_KEY")
 		return "", fmt.Errorf("AI service not configured - missing GEMINI_API_KEY")
 	}
+
+	log.Printf("📝 [AI_TEXT] Starting text generation with model: %s", s.model)
+	log.Printf("📝 [AI_TEXT] Prompt length: %d chars", len(prompt))
 
 	// Rate limiting: wait before making request
 	if s.rateLimiter != nil {
@@ -192,48 +205,131 @@ func (s *AIService) GenerateText(ctx context.Context, prompt string) (string, er
 	model := s.geminiClient.GenerativeModel(s.model)
 
 	// Configure for creative content
+	// NOTE: NOT setting SetMaxOutputTokens - let model use default
+	// This matches RegenerateCaption() which works correctly
+	// Setting explicit limits can cause issues with some preview/experimental models
 	model.SetTemperature(0.9)
 	model.SetTopK(40)
 	model.SetTopP(0.95)
-	model.SetMaxOutputTokens(500)
 
 	// Generate content with smart retry logic
+	log.Printf("🚀 [AI_TEXT] Calling Gemini API...")
 	resp, err := model.GenerateContent(ctx, genai.Text(prompt))
 	if err != nil {
 		errStr := strings.ToLower(err.Error())
+		log.Printf("🔴 [AI_TEXT] API Error: %v", err)
 
 		// Check for quota/rate limit errors
 		if strings.Contains(errStr, "429") || strings.Contains(errStr, "quota") || strings.Contains(errStr, "rate") {
 			// Check if it's a DAILY quota (don't retry - won't help)
-			if strings.Contains(errStr, "perday") || strings.Contains(errStr, "per_day") {
-				log.Printf("🚫 [AI_QUOTA] Daily quota exhausted - not retrying")
-				return "", fmt.Errorf("daily quota exhausted: %w", err)
+			if strings.Contains(errStr, "perday") || strings.Contains(errStr, "per_day") || strings.Contains(errStr, "daily") {
+				log.Printf("🚫 [AI_TEXT] Daily quota exhausted - not retrying")
+				return "", fmt.Errorf("QUOTA_EXHAUSTED: Daily AI quota reached. Please try again tomorrow or upgrade your plan")
 			}
 
 			// Per-minute rate limit - wait and retry
 			retryDelay := s.parseRetryDelay(err.Error())
-			log.Printf("⏳ [AI_RATE_LIMIT] Rate limit hit, waiting %v before retry...", retryDelay)
+			log.Printf("⏳ [AI_TEXT] Rate limit hit, waiting %v before retry...", retryDelay)
 			time.Sleep(retryDelay)
 
 			// Retry once after waiting
+			log.Printf("🔄 [AI_TEXT] Retrying API call after rate limit...")
 			resp, err = model.GenerateContent(ctx, genai.Text(prompt))
 			if err != nil {
-				return "", fmt.Errorf("failed to generate text after retry: %w", err)
+				log.Printf("🔴 [AI_TEXT] Retry failed: %v", err)
+				return "", fmt.Errorf("GENERATION_FAILED: Text generation failed after retry: %w", err)
 			}
+		} else if strings.Contains(errStr, "safety") || strings.Contains(errStr, "blocked") {
+			log.Printf("🚫 [AI_TEXT] Content blocked by safety filter")
+			return "", fmt.Errorf("SAFETY_BLOCKED: Content was blocked by AI safety filters. Please modify your product/brand details")
 		} else {
-			return "", fmt.Errorf("failed to generate text: %w", err)
+			return "", fmt.Errorf("GENERATION_FAILED: %w", err)
 		}
 	}
 
-	// Parse response
-	if len(resp.Candidates) == 0 || len(resp.Candidates[0].Content.Parts) == 0 {
-		return "", fmt.Errorf("no content generated")
+	// Detailed response logging for debugging
+	if resp == nil {
+		log.Printf("🔴 [AI_TEXT] Response is nil!")
+		return "", fmt.Errorf("EMPTY_RESPONSE: AI returned null response")
+	}
+
+	log.Printf("📊 [AI_TEXT] Response received - Candidates: %d", len(resp.Candidates))
+
+	// Check for empty candidates
+	if len(resp.Candidates) == 0 {
+		log.Printf("🔴 [AI_TEXT] No candidates in response")
+		// Check prompt feedback for why it was blocked
+		if resp.PromptFeedback != nil {
+			log.Printf("🔴 [AI_TEXT] Prompt Feedback BlockReason: %v", resp.PromptFeedback.BlockReason)
+			if len(resp.PromptFeedback.SafetyRatings) > 0 {
+				for _, rating := range resp.PromptFeedback.SafetyRatings {
+					log.Printf("🔴 [AI_TEXT] Safety Rating: %s = %s", rating.Category, rating.Probability)
+				}
+			}
+			return "", fmt.Errorf("PROMPT_BLOCKED: Your content was blocked by AI safety filters (reason: %v). Please modify product/brand details", resp.PromptFeedback.BlockReason)
+		}
+		return "", fmt.Errorf("NO_CANDIDATES: AI returned empty response with no candidates")
+	}
+
+	// Check first candidate
+	candidate := resp.Candidates[0]
+	log.Printf("📊 [AI_TEXT] Candidate[0] FinishReason: %v", candidate.FinishReason)
+
+	// Check for safety blocking
+	if candidate.FinishReason == genai.FinishReasonSafety {
+		log.Printf("🚫 [AI_TEXT] Response blocked due to safety")
+		if len(candidate.SafetyRatings) > 0 {
+			for _, rating := range candidate.SafetyRatings {
+				log.Printf("🔴 [AI_TEXT] Safety Rating: %s = %s", rating.Category, rating.Probability)
+			}
+		}
+		return "", fmt.Errorf("SAFETY_BLOCKED: AI response was blocked due to safety concerns")
+	}
+
+	// Check for recitation (copyright issues)
+	if candidate.FinishReason == genai.FinishReasonRecitation {
+		log.Printf("🚫 [AI_TEXT] Response blocked due to recitation (copyright)")
+		return "", fmt.Errorf("COPYRIGHT_BLOCKED: Content too similar to copyrighted material")
+	}
+
+	// Check for other finish reasons
+	if candidate.FinishReason != genai.FinishReasonStop && candidate.FinishReason != genai.FinishReasonMaxTokens {
+		log.Printf("⚠️ [AI_TEXT] Unexpected FinishReason: %v", candidate.FinishReason)
+	}
+
+	// Check content parts
+	if candidate.Content == nil {
+		log.Printf("🔴 [AI_TEXT] Candidate content is nil")
+		return "", fmt.Errorf("NO_CONTENT: AI candidate has no content")
+	}
+
+	if len(candidate.Content.Parts) == 0 {
+		log.Printf("🔴 [AI_TEXT] Candidate has no parts")
+		return "", fmt.Errorf("NO_PARTS: AI response has no content parts")
 	}
 
 	// Extract text response
-	text := fmt.Sprintf("%v", resp.Candidates[0].Content.Parts[0])
+	text := fmt.Sprintf("%v", candidate.Content.Parts[0])
+
+	// Validate the generated text
+	text = strings.TrimSpace(text)
+	if text == "" {
+		log.Printf("🔴 [AI_TEXT] Generated text is empty after trimming")
+		return "", fmt.Errorf("EMPTY_TEXT: AI generated empty text")
+	}
+
+	log.Printf("✅ [AI_TEXT] Text generated successfully (%d chars)", len(text))
+	log.Printf("📝 [AI_TEXT] Preview: %s", truncateTextForLog(text, 100))
 
 	return text, nil
+}
+
+// truncateTextForLog truncates a string for logging purposes (AI service specific)
+func truncateTextForLog(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }
 
 // GenerateImage generates an image using AI (placeholder for now)

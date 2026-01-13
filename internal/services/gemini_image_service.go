@@ -165,23 +165,21 @@ type GeneratedImage struct {
 }
 
 // NewGeminiImageService creates a new Gemini image generation service
-// Models should be configured via .env:
+// IMPORTANT: All parameters are REQUIRED - NO hardcoded defaults!
+// Configure in .env:
+//   - GEMINI_API_KEY: API key for Gemini
 //   - GEMINI_MODEL: for text generation (e.g., "gemini-2.0-flash")
 //   - GEMINI_IMAGE_MODEL: for image generation (e.g., "gemini-2.0-flash-exp-image-generation")
-//
-// Valid model names (as of 2026):
-//
-//	Text models: gemini-2.0-flash, gemini-1.5-flash, gemini-1.5-pro
-//	Image models: gemini-2.0-flash-exp-image-generation, imagen-3.0-generate-002
-func NewGeminiImageService(apiKey, textModel, imageModel string, s3Service *S3Service) *GeminiImageService {
-	// Use defaults only if not configured in .env
+func NewGeminiImageService(apiKey, textModel, imageModel string, s3Service *S3Service) (*GeminiImageService, error) {
+	// STRICT validation - NO defaults allowed!
+	if apiKey == "" {
+		return nil, fmt.Errorf("GEMINI_API_KEY is required - cannot create GeminiImageService without API key")
+	}
 	if textModel == "" {
-		textModel = "gemini-2.0-flash"
-		log.Printf("⚠️ [GEMINI_IMAGE] GEMINI_MODEL not set, using default: %s", textModel)
+		return nil, fmt.Errorf("GEMINI_MODEL is required - NO hardcoded defaults allowed. Set GEMINI_MODEL in .env")
 	}
 	if imageModel == "" {
-		imageModel = "gemini-2.0-flash-exp-image-generation" // Default for native image generation
-		log.Printf("⚠️ [GEMINI_IMAGE] GEMINI_IMAGE_MODEL not set, using default: %s", imageModel)
+		return nil, fmt.Errorf("GEMINI_IMAGE_MODEL is required - NO hardcoded defaults allowed. Set GEMINI_IMAGE_MODEL in .env")
 	}
 
 	service := &GeminiImageService{
@@ -193,16 +191,12 @@ func NewGeminiImageService(apiKey, textModel, imageModel string, s3Service *S3Se
 		rateLimiter: NewRateLimiter(3), // 3 seconds between requests to stay under 15 RPM
 	}
 
-	if apiKey == "" {
-		log.Println("⚠️ [GEMINI_IMAGE] GEMINI_API_KEY not configured - image generation will use fallback")
-	} else {
-		log.Printf("✅ [GEMINI_IMAGE] Service initialized")
-		log.Printf("   📝 Text Model (GEMINI_MODEL): %s", textModel)
-		log.Printf("   🎨 Image Model (GEMINI_IMAGE_MODEL): %s", imageModel)
-		log.Printf("   ⏱️ Rate Limit: 3 seconds between API calls")
-	}
+	log.Printf("✅ [GEMINI_IMAGE] Service initialized")
+	log.Printf("   📝 Text Model (GEMINI_MODEL): %s", textModel)
+	log.Printf("   🎨 Image Model (GEMINI_IMAGE_MODEL): %s", imageModel)
+	log.Printf("   ⏱️ Rate Limit: 3 seconds between API calls")
 
-	return service
+	return service, nil
 }
 
 // GenerateImage generates an image using the configured image model

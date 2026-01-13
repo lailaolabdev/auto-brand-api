@@ -100,12 +100,18 @@ func main() {
 		if err != nil {
 			log.Printf("⚠️ Vertex AI initialization failed: %v (falling back to Gemini API)", err)
 			// Fallback to Gemini API
-			geminiImageService = services.NewGeminiImageService(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiImageModel, s3Service)
+			geminiImageService, err = services.NewGeminiImageService(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiImageModel, s3Service)
+			if err != nil {
+				log.Fatalf("❌ FATAL: Failed to initialize Gemini Image Service: %v", err)
+			}
 		}
 	} else {
 		// Development: Use simple Gemini API with API key
 		log.Println("🔧 Using Gemini API for DEVELOPMENT")
-		geminiImageService = services.NewGeminiImageService(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiImageModel, s3Service)
+		geminiImageService, err = services.NewGeminiImageService(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiImageModel, s3Service)
+		if err != nil {
+			log.Fatalf("❌ FATAL: Failed to initialize Gemini Image Service: %v", err)
+		}
 	}
 
 	// Log active image service

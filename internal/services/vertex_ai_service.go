@@ -27,23 +27,23 @@ import (
 // - Data residency controls and VPC support
 // - Better monitoring and logging integration
 type VertexAIService struct {
-	projectID     string
-	location      string // e.g., "us-central1", "asia-southeast1"
-	textModel     string // e.g., "gemini-2.0-flash"
-	imageModel    string // e.g., "imagen-3.0-generate-002"
-	s3Service     *S3Service
-	httpClient    *http.Client
-	tokenSource   *google.Credentials
-	rateLimiter   *RateLimiter
+	projectID   string
+	location    string // e.g., "us-central1", "asia-southeast1"
+	textModel   string // e.g., "gemini-2.0-flash"
+	imageModel  string // e.g., "imagen-3.0-generate-002"
+	s3Service   *S3Service
+	httpClient  *http.Client
+	tokenSource *google.Credentials
+	rateLimiter *RateLimiter
 }
 
 // VertexAIConfig contains configuration for Vertex AI service
 type VertexAIConfig struct {
-	ProjectID              string
-	Location               string
-	TextModel              string
-	ImageModel             string
-	ServiceAccountKeyPath  string // Path to service account JSON key file
+	ProjectID             string
+	Location              string
+	TextModel             string
+	ImageModel            string
+	ServiceAccountKeyPath string // Path to service account JSON key file
 }
 
 // Vertex AI request/response structures
@@ -59,7 +59,7 @@ type vertexContent struct {
 }
 
 type vertexPart struct {
-	Text       string           `json:"text,omitempty"`
+	Text       string            `json:"text,omitempty"`
 	InlineData *vertexInlineData `json:"inlineData,omitempty"`
 }
 
@@ -69,10 +69,10 @@ type vertexInlineData struct {
 }
 
 type vertexGenerationConfig struct {
-	Temperature     float64  `json:"temperature,omitempty"`
-	TopK            int      `json:"topK,omitempty"`
-	TopP            float64  `json:"topP,omitempty"`
-	MaxOutputTokens int      `json:"maxOutputTokens,omitempty"`
+	Temperature        float64  `json:"temperature,omitempty"`
+	TopK               int      `json:"topK,omitempty"`
+	TopP               float64  `json:"topP,omitempty"`
+	MaxOutputTokens    int      `json:"maxOutputTokens,omitempty"`
 	ResponseModalities []string `json:"responseModalities,omitempty"`
 }
 
@@ -102,7 +102,7 @@ type vertexTextResponse struct {
 
 // Imagen 3 request structure for Vertex AI
 type imagen3Request struct {
-	Instances  []imagen3Instance  `json:"instances"`
+	Instances  []imagen3Instance `json:"instances"`
 	Parameters imagen3Parameters `json:"parameters"`
 }
 
@@ -131,23 +131,24 @@ type imagen3Response struct {
 }
 
 // NewVertexAIService creates a new Vertex AI service for production use
+// IMPORTANT: All model names are REQUIRED - NO hardcoded defaults!
 // Requires Google Cloud service account credentials
 func NewVertexAIService(config *VertexAIConfig, s3Service *S3Service) (*VertexAIService, error) {
 	if config.ProjectID == "" {
 		return nil, fmt.Errorf("VERTEX_PROJECT_ID is required")
 	}
 
-	// Default location
+	// Default location (this is okay to default)
 	if config.Location == "" {
 		config.Location = "us-central1"
 	}
 
-	// Default models
+	// STRICT validation - NO defaults for models!
 	if config.TextModel == "" {
-		config.TextModel = "gemini-2.0-flash"
+		return nil, fmt.Errorf("VERTEX_TEXT_MODEL is required - NO hardcoded defaults allowed. Set VERTEX_TEXT_MODEL in .env")
 	}
 	if config.ImageModel == "" {
-		config.ImageModel = "imagen-3.0-generate-002"
+		return nil, fmt.Errorf("VERTEX_IMAGE_MODEL is required - NO hardcoded defaults allowed. Set VERTEX_IMAGE_MODEL in .env")
 	}
 
 	// Get default credentials (from GOOGLE_APPLICATION_CREDENTIALS env var or service account)
@@ -436,4 +437,3 @@ func vertexTruncateForLog(s string, maxLen int) string {
 	}
 	return s[:maxLen] + "..."
 }
-

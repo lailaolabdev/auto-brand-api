@@ -152,7 +152,7 @@ func AnalyzeCaption(caption string) *CaptionAnalysis {
 // BuildImagePromptFromCaption creates a detailed image generation prompt
 // based on the generated caption and product context
 // ENHANCED: Includes Lao text overlays for professional e-commerce style
-func BuildImagePromptFromCaption(caption string, productName, productImageURL, brandName string, analysis *CaptionAnalysis) string {
+func BuildImagePromptFromCaption(caption string, productName, productPrice, productImageURL, brandName string, analysis *CaptionAnalysis) string {
 	var promptParts []string
 
 	// Base instruction - emphasize Lao/Thai e-commerce style
@@ -254,9 +254,17 @@ func BuildImagePromptFromCaption(caption string, productName, productImageURL, b
 		}
 	}
 
-	// Add price banner instruction
+	// Add price banner instruction with actual price
+	if productPrice != "" && productPrice != "ລາຄາພິເສດ" {
+		promptParts = append(promptParts,
+			fmt.Sprintf("Include price banner: '💰 ລາຄາ %s ກີບ' in red/gold eye-catching style", productPrice),
+		)
+	} else {
+		promptParts = append(promptParts,
+			"Include price banner: '💰 ລາຄາພິເສດ' (Special Price) in red/gold eye-catching style",
+		)
+	}
 	promptParts = append(promptParts,
-		"Include price banner: '💰 ລາຄາ XXX ກີບ' in red/gold eye-catching style",
 		"Include CTA text: '📦 ສົ່ງຟຣີທົ່ວລາວ' (Free shipping)",
 	)
 

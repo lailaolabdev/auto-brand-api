@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"log"
 	"os"
 	"os/signal"
@@ -37,8 +36,8 @@ func main() {
 		log.Fatalf("❌ Failed to load configuration: %v", err)
 	}
 
-	// Initialize database
-	if err := database.Connect(cfg.DatabaseURL); err != nil {
+	// Initialize database (requires env for log level)
+	if err := database.Connect(cfg.DatabaseURL, cfg.Env); err != nil {
 		log.Fatalf("❌ Failed to connect to database: %v", err)
 	}
 	log.Println("✅ Database connected")
@@ -47,18 +46,56 @@ func main() {
 		log.Fatalf("❌ Failed to run migrations: %v", err)
 	}
 
-	// Initialize AI service
-	aiService, err := services.NewAIService(context.Background(), cfg.GeminiAPIKey)
+	// Initialize S3 service (required for image uploads)
+	s3Service, err := services.NewS3Service(
+		cfg.S3AccessKey,
+		cfg.S3SecretKey,
+		cfg.S3Bucket,
+		cfg.S3Region,
+	)
+	if err != nil {
+		log.Fatalf("❌ Failed to initialize S3 service: %v", err)
+	}
+	log.Println("✅ S3 service initialized")
+
+	// Initialize AI service - NO hardcoded models! Must use GEMINI_MODEL from config
+	aiService, err := services.NewAIService(cfg.GeminiAPIKey, cfg.GeminiModel)
 	if err != nil {
 		log.Fatalf("❌ Failed to initialize AI service: %v", err)
 	}
 	log.Println("✅ AI service initialized")
 
+	// Initialize Gemini Image service - NO hardcoded models!
+	geminiImageService, err := services.NewGeminiImageService(
+		cfg.GeminiAPIKey,
+		cfg.GeminiModel,
+		cfg.GeminiImageModel,
+		s3Service,
+	)
+	if err != nil {
+		log.Fatalf("❌ Failed to initialize Gemini Image service: %v", err)
+	}
+	log.Println("✅ Gemini Image service initialized")
+
+	// Initialize Notification service
+	notificationService := services.NewNotificationService(&cfg.FCM, database.GetDB())
+	if notificationService.IsConfigured() {
+		log.Println("✅ Notification service initialized (FCM)")
+	} else {
+		log.Println("⚠️ Notification service not configured (push notifications disabled)")
+	}
+
 	// Initialize content strategy service
 	strategyService := services.NewContentStrategyService(aiService)
 
-	// Initialize and start worker
-	worker := jobs.NewContentPlanWorker(strategyService, aiService)
+	// Initialize and start worker with all required services
+	worker := jobs.NewContentPlanWorker(
+		strategyService,
+		aiService,
+		geminiImageService,
+		notificationService,
+		s3Service,
+	)
 	worker.Start()
 	log.Println("✅ Content plan worker started")
 	log.Println("🔄 Checking for queued plans every 5 seconds...")

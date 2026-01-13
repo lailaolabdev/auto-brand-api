@@ -142,16 +142,16 @@ func Load() (*Config, error) {
 		// AI Provider: "gemini" (development) or "vertex" (production)
 		AIProvider: getEnv("AI_PROVIDER", "gemini"), // Default to Gemini API for development
 
-		// Gemini API (Development)
+		// Gemini API (Development) - NO DEFAULTS! Must be set in .env
 		GeminiAPIKey:     getEnv("GEMINI_API_KEY", ""),
-		GeminiModel:      getEnv("GEMINI_MODEL", "gemini-2.0-flash"),
-		GeminiImageModel: getEnv("GEMINI_IMAGE_MODEL", "gemini-2.0-flash-exp"),
+		GeminiModel:      getEnv("GEMINI_MODEL", ""),       // REQUIRED: e.g., "gemini-2.0-flash"
+		GeminiImageModel: getEnv("GEMINI_IMAGE_MODEL", ""), // REQUIRED: e.g., "gemini-2.0-flash-exp-image-generation"
 
-		// Vertex AI (Production)
+		// Vertex AI (Production) - NO DEFAULTS! Must be set in .env
 		VertexProjectID:  getEnv("VERTEX_PROJECT_ID", ""),
 		VertexLocation:   getEnv("VERTEX_LOCATION", "us-central1"),
-		VertexTextModel:  getEnv("VERTEX_TEXT_MODEL", "gemini-2.0-flash"),
-		VertexImageModel: getEnv("VERTEX_IMAGE_MODEL", "imagen-3.0-generate-002"),
+		VertexTextModel:  getEnv("VERTEX_TEXT_MODEL", ""),  // REQUIRED if using Vertex
+		VertexImageModel: getEnv("VERTEX_IMAGE_MODEL", ""), // REQUIRED if using Vertex
 
 		Phapay: PhapayConfig{
 			BaseURL:       getEnv("PHAPAY_BASE_URL", "https://api.phajay.co/v1"),
@@ -216,6 +216,30 @@ func (c *Config) Validate() error {
 	if c.JWTSecret == "" {
 		return fmt.Errorf("JWT_SECRET is required")
 	}
+
+	// Validate AI model configuration based on provider
+	if c.AIProvider == "gemini" {
+		if c.GeminiAPIKey == "" {
+			return fmt.Errorf("GEMINI_API_KEY is required when AI_PROVIDER=gemini")
+		}
+		if c.GeminiModel == "" {
+			return fmt.Errorf("GEMINI_MODEL is required (e.g., 'gemini-2.0-flash'). NO hardcoded defaults allowed")
+		}
+		if c.GeminiImageModel == "" {
+			return fmt.Errorf("GEMINI_IMAGE_MODEL is required (e.g., 'gemini-2.0-flash-exp-image-generation'). NO hardcoded defaults allowed")
+		}
+	} else if c.AIProvider == "vertex" {
+		if c.VertexProjectID == "" {
+			return fmt.Errorf("VERTEX_PROJECT_ID is required when AI_PROVIDER=vertex")
+		}
+		if c.VertexTextModel == "" {
+			return fmt.Errorf("VERTEX_TEXT_MODEL is required when AI_PROVIDER=vertex. NO hardcoded defaults allowed")
+		}
+		if c.VertexImageModel == "" {
+			return fmt.Errorf("VERTEX_IMAGE_MODEL is required when AI_PROVIDER=vertex. NO hardcoded defaults allowed")
+		}
+	}
+
 	return nil
 }
 

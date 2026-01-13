@@ -79,21 +79,34 @@ func (p *Product) GetDisplayName() string {
 }
 
 // GetFormattedPrice returns a formatted price string
+// Returns "ລາຄາພິເສດ" (Special Price) if price is not set
 func (p *Product) GetFormattedPrice() string {
-	if p.Price == nil {
-		return ""
+	if p.Price == nil || *p.Price == 0 {
+		return "ລາຄາພິເສດ" // "Special Price" - allows AI to be creative
 	}
 
 	switch p.Currency {
 	case "USD":
 		return fmt.Sprintf("$%.2f", *p.Price)
 	case "LAK":
-		return fmt.Sprintf("₭%.0f", *p.Price)
+		// Format with thousand separators for LAK
+		return fmt.Sprintf("₭%s", formatWithCommas(int64(*p.Price)))
 	case "THB":
 		return fmt.Sprintf("฿%.2f", *p.Price)
 	default:
 		return fmt.Sprintf("%s %.2f", p.Currency, *p.Price)
 	}
+}
+
+// formatWithCommas formats a number with thousand separators
+func formatWithCommas(n int64) string {
+	if n < 0 {
+		return "-" + formatWithCommas(-n)
+	}
+	if n < 1000 {
+		return fmt.Sprintf("%d", n)
+	}
+	return formatWithCommas(n/1000) + "," + fmt.Sprintf("%03d", n%1000)
 }
 
 // HasDetails returns true if product has any details filled

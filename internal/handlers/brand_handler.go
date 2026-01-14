@@ -26,18 +26,20 @@ func NewBrandHandler(s3Service *services.S3Service) *BrandHandler {
 
 // CreateBrandRequest represents the request to create a brand
 type CreateBrandRequest struct {
-	Name     string `json:"name" validate:"required"`
-	Industry string `json:"industry"`
-	Tone     string `json:"tone"`
-	LogoURL  string `json:"logo_url"`
+	Name        string `json:"name" validate:"required"`
+	Description string `json:"description"`
+	Industry    string `json:"industry"`
+	Tone        string `json:"tone"`
+	LogoURL     string `json:"logo_url"`
 }
 
 // UpdateBrandRequest represents the request to update a brand
 type UpdateBrandRequest struct {
-	Name     *string `json:"name"`
-	Industry *string `json:"industry"`
-	Tone     *string `json:"tone"`
-	LogoURL  *string `json:"logo_url"`
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	Industry    *string `json:"industry"`
+	Tone        *string `json:"tone"`
+	LogoURL     *string `json:"logo_url"`
 }
 
 // ListBrands returns all brands for the authenticated user
@@ -139,6 +141,7 @@ func (h *BrandHandler) CreateBrand(c *fiber.Ctx) error {
 	brand := models.BrandProfile{
 		UserID:             userID,
 		Name:               req.Name,
+		Description:        req.Description,
 		Industry:           req.Industry,
 		Tone:               req.Tone,
 		LogoURL:            req.LogoURL,
@@ -223,6 +226,9 @@ func (h *BrandHandler) UpdateBrand(c *fiber.Ctx) error {
 	updates := make(map[string]interface{})
 	if req.Name != nil {
 		updates["name"] = *req.Name
+	}
+	if req.Description != nil {
+		updates["description"] = *req.Description
 	}
 	if req.Industry != nil {
 		updates["industry"] = *req.Industry

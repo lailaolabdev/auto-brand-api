@@ -12,6 +12,7 @@ type BrandProfile struct {
 	ID                 uuid.UUID  `gorm:"type:uuid;primaryKey" json:"id"`
 	UserID             uuid.UUID  `gorm:"type:uuid;not null;index" json:"user_id"`
 	Name               string     `gorm:"not null" json:"name"`
+	Description        string     `json:"description"`                                 // Brand description for personal branding
 	Industry           string     `json:"industry"`
 	Tone               string     `json:"tone"`
 	LogoURL            string     `json:"logo_url"`

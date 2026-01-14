@@ -625,6 +625,8 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Post("/:id/chat", postHandler.SendChatMessage)                       // Chat-based regeneration (sync - legacy)
 	posts.Post("/:id/chat/async", postHandler.SendChatMessageAsync)            // Chat-based regeneration (async with job)
 	posts.Delete("/:id/chat", postHandler.ClearChatHistory)                    // Clear chat history
+	posts.Get("/:id/versions", postHandler.GetPostVersions)                    // Get all generated versions
+	posts.Post("/:id/versions/:version_id/select", postHandler.SelectPostVersion) // Select a version as active
 	posts.Delete("/:id", postHandler.DeletePost)
 
 	// Instant post session management endpoints

@@ -17,6 +17,11 @@ const (
 	ApprovalStatusRegenerating = "regenerating"
 )
 
+// Regeneration limits
+const (
+	MaxRegenerations = 3 // Maximum times a post can be regenerated
+)
+
 // Generation Status constants (for partial success tracking)
 const (
 	GenerationStatusPending  = "pending"
@@ -72,6 +77,7 @@ type Post struct {
 	Brand         BrandProfile        `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"brand,omitempty"`
 	ContentPlan   *ContentPlan        `gorm:"foreignKey:ContentPlanID" json:"content_plan,omitempty"`
 	Regenerations []PostRegeneration  `gorm:"foreignKey:PostID" json:"regenerations,omitempty"`
+	Versions      []PostVersion       `gorm:"foreignKey:PostID" json:"versions,omitempty"`
 }
 
 // PostRegeneration tracks the history of post regenerations
@@ -98,6 +104,32 @@ func (pr *PostRegeneration) BeforeCreate(tx *gorm.DB) error {
 		pr.ID = uuid.New()
 	}
 	pr.RegeneratedAt = time.Now().UTC()
+	return nil
+}
+
+// PostVersion stores a complete snapshot of post content for each generation/regeneration
+// This allows users to view and select from all generated versions
+type PostVersion struct {
+	ID            uuid.UUID      `gorm:"type:uuid;primaryKey" json:"id"`
+	PostID        uuid.UUID      `gorm:"type:uuid;not null;index" json:"post_id"`
+	VersionNumber int            `gorm:"not null" json:"version_number"`           // 1 = original, 2 = first regen, etc.
+	Caption       string         `gorm:"type:text" json:"caption"`
+	ImageURL      string         `json:"image_url"`
+	Images        datatypes.JSON `gorm:"type:jsonb" json:"images,omitempty"`       // For carousel posts
+	VideoURL      *string        `json:"video_url,omitempty"`
+	IsSelected    bool           `gorm:"default:false" json:"is_selected"`         // Currently active version
+	Feedback      *string        `gorm:"type:text" json:"feedback,omitempty"`      // User feedback that led to this version
+	CreatedAt     time.Time      `json:"created_at"`
+
+	// Relationships
+	Post Post `gorm:"foreignKey:PostID;constraint:OnDelete:CASCADE" json:"post,omitempty"`
+}
+
+// BeforeCreate hook for PostVersion
+func (pv *PostVersion) BeforeCreate(tx *gorm.DB) error {
+	if pv.ID == uuid.Nil {
+		pv.ID = uuid.New()
+	}
 	return nil
 }
 
@@ -211,4 +243,18 @@ func (p *Post) IsApproved() bool {
 // IsRegenerating returns true if post is being regenerated
 func (p *Post) IsRegenerating() bool {
 	return p.ApprovalStatus == ApprovalStatusRegenerating
+}
+
+// CanRegenerate returns true if post has not exceeded max regenerations
+func (p *Post) CanRegenerate() bool {
+	return p.RegenerateCount < MaxRegenerations
+}
+
+// RemainingRegenerations returns how many regenerations are left
+func (p *Post) RemainingRegenerations() int {
+	remaining := MaxRegenerations - p.RegenerateCount
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
 }

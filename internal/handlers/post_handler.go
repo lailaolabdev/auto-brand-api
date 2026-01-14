@@ -546,6 +546,39 @@ func (h *PostHandler) RegeneratePost(c *fiber.Ctx) error {
 		})
 	}
 
+	// Check max regeneration limit
+	if !post.CanRegenerate() {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error":              "Maximum regenerations reached",
+			"max_regenerations":  models.MaxRegenerations,
+			"regenerate_count":   post.RegenerateCount,
+			"message":            fmt.Sprintf("This post has already been regenerated %d times. Maximum is %d.", post.RegenerateCount, models.MaxRegenerations),
+		})
+	}
+
+	// Check if this is the first version and save it
+	var existingVersions int64
+	db.Model(&models.PostVersion{}).Where("post_id = ?", post.ID).Count(&existingVersions)
+	
+	if existingVersions == 0 {
+		// Save original content as version 1
+		originalVersion := models.PostVersion{
+			PostID:        post.ID,
+			VersionNumber: 1,
+			Caption:       post.Caption,
+			ImageURL:      post.ImageURL,
+			Images:        post.Images,
+			VideoURL:      post.VideoURL,
+			IsSelected:    false, // Will be replaced by new version
+			Feedback:      nil,   // Original has no feedback
+		}
+		if err := db.Create(&originalVersion).Error; err != nil {
+			log.Printf("⚠️ [POST] Failed to save original version: %v", err)
+		} else {
+			log.Printf("✅ [POST] Saved original content as version 1")
+		}
+	}
+
 	// Store previous content for history
 	previousCaption := post.Caption
 	previousImageURL := post.ImageURL
@@ -679,6 +712,32 @@ IMPORTANT: Follow the user's feedback while maintaining professional e-commerce 
 	}
 	if err := db.Create(&regeneration).Error; err != nil {
 		log.Printf("⚠️ [POST] Failed to save regeneration history: %v", err)
+	}
+
+	// Save new content as a new version
+	// First, unselect all previous versions
+	db.Model(&models.PostVersion{}).Where("post_id = ?", post.ID).Update("is_selected", false)
+	
+	// Get next version number
+	var maxVersionNumber int
+	db.Model(&models.PostVersion{}).Where("post_id = ?", post.ID).Select("COALESCE(MAX(version_number), 0)").Scan(&maxVersionNumber)
+	
+	// Create new version
+	feedbackPtr := &req.Feedback
+	newVersion := models.PostVersion{
+		PostID:        post.ID,
+		VersionNumber: maxVersionNumber + 1,
+		Caption:       newCaption,
+		ImageURL:      newImageURL,
+		Images:        post.Images,
+		VideoURL:      post.VideoURL,
+		IsSelected:    true, // New version is selected by default
+		Feedback:      feedbackPtr,
+	}
+	if err := db.Create(&newVersion).Error; err != nil {
+		log.Printf("⚠️ [POST] Failed to save new version: %v", err)
+	} else {
+		log.Printf("✅ [POST] Saved regenerated content as version %d", newVersion.VersionNumber)
 	}
 
 	// Update post with new content and partial success status
@@ -1920,5 +1979,169 @@ func (h *PostHandler) ClearChatHistory(c *fiber.Ctx) error {
 	
 	return c.JSON(fiber.Map{
 		"message": fmt.Sprintf("Cleared %d conversation messages", result.RowsAffected),
+	})
+}
+
+// GetPostVersions returns all generated versions of a post
+// GET /posts/:id/versions
+func (h *PostHandler) GetPostVersions(c *fiber.Ctx) error {
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify user owns this post's brand
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Get all versions
+	var versions []models.PostVersion
+	if err := db.Where("post_id = ?", postUUID).
+		Order("version_number ASC").
+		Find(&versions).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to fetch versions",
+		})
+	}
+
+	// If no versions exist, create one from current post content
+	if len(versions) == 0 {
+		currentVersion := models.PostVersion{
+			PostID:        post.ID,
+			VersionNumber: 1,
+			Caption:       post.Caption,
+			ImageURL:      post.ImageURL,
+			Images:        post.Images,
+			VideoURL:      post.VideoURL,
+			IsSelected:    true,
+		}
+		if err := db.Create(&currentVersion).Error; err == nil {
+			versions = append(versions, currentVersion)
+		}
+	}
+
+	return c.JSON(fiber.Map{
+		"versions":              versions,
+		"count":                 len(versions),
+		"regenerate_count":      post.RegenerateCount,
+		"max_regenerations":     models.MaxRegenerations,
+		"remaining_regenerations": post.RemainingRegenerations(),
+		"can_regenerate":        post.CanRegenerate(),
+	})
+}
+
+// SelectPostVersion selects a specific version as the active content
+// POST /posts/:id/versions/:version_id/select
+func (h *PostHandler) SelectPostVersion(c *fiber.Ctx) error {
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	versionID := c.Params("version_id")
+	versionUUID, err := uuid.Parse(versionID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid version ID format",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Verify user owns this post's brand
+	var post models.Post
+	if err := db.Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Find the version
+	var version models.PostVersion
+	if err := db.Where("id = ? AND post_id = ?", versionUUID, postUUID).
+		First(&version).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Version not found",
+		})
+	}
+
+	// Start transaction
+	tx := db.Begin()
+
+	// Unselect all versions for this post
+	if err := tx.Model(&models.PostVersion{}).
+		Where("post_id = ?", postUUID).
+		Update("is_selected", false).Error; err != nil {
+		tx.Rollback()
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to update versions",
+		})
+	}
+
+	// Select this version
+	if err := tx.Model(&version).Update("is_selected", true).Error; err != nil {
+		tx.Rollback()
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to select version",
+		})
+	}
+
+	// Update post with this version's content
+	updateFields := map[string]interface{}{
+		"caption":   version.Caption,
+		"image_url": version.ImageURL,
+	}
+	if version.Images != nil {
+		updateFields["images"] = version.Images
+	}
+	if version.VideoURL != nil {
+		updateFields["video_url"] = version.VideoURL
+	}
+
+	if err := tx.Model(&post).Updates(updateFields).Error; err != nil {
+		tx.Rollback()
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to update post content",
+		})
+	}
+
+	tx.Commit()
+
+	log.Printf("✅ [POST] Selected version %d for post %s", version.VersionNumber, postID)
+
+	// Reload post with new content
+	db.First(&post, postUUID)
+
+	return c.JSON(fiber.Map{
+		"success":          true,
+		"message":          fmt.Sprintf("Selected version %d", version.VersionNumber),
+		"selected_version": version,
+		"post":             post,
 	})
 }

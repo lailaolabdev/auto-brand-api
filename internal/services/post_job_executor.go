@@ -1,0 +1,364 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/digital-artisan/auto-brand-api/internal/database"
+	"github.com/digital-artisan/auto-brand-api/internal/models"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// PostJobExecutor handles execution of post-related jobs
+type PostJobExecutor struct {
+	db                 *gorm.DB
+	jobService         *JobService
+	aiService          *AIService
+	geminiImageService *GeminiImageService
+}
+
+// NewPostJobExecutor creates a new post job executor
+func NewPostJobExecutor(
+	db *gorm.DB,
+	jobService *JobService,
+	aiService *AIService,
+	geminiImageService *GeminiImageService,
+) *PostJobExecutor {
+	return &PostJobExecutor{
+		db:                 db,
+		jobService:         jobService,
+		aiService:          aiService,
+		geminiImageService: geminiImageService,
+	}
+}
+
+// ExecutePostGenerationJob executes a post generation/regeneration job
+func (e *PostJobExecutor) ExecutePostGenerationJob(ctx context.Context, job *models.Job) error {
+	startTime := time.Now()
+	log.Printf("🚀 [POST_JOB] Starting job %s", job.ID)
+
+	// Mark job as started
+	if err := e.jobService.StartJob(ctx, job.ID); err != nil {
+		return fmt.Errorf("failed to start job: %w", err)
+	}
+
+	// Parse input data
+	var input models.PostGenerationInput
+	if err := json.Unmarshal(job.InputData, &input); err != nil {
+		e.jobService.FailJob(ctx, job.ID, "Invalid input data", nil)
+		return fmt.Errorf("failed to parse input: %w", err)
+	}
+
+	// Fetch the post
+	var post models.Post
+	if err := e.db.Preload("Brand").Where("id = ?", input.PostID).First(&post).Error; err != nil {
+		e.jobService.FailJob(ctx, job.ID, "Post not found", nil)
+		return fmt.Errorf("post not found: %w", err)
+	}
+
+	// Store previous content for history
+	previousCaption := post.Caption
+	previousImageURL := post.ImageURL
+	newCaption := post.Caption
+	newImageURL := post.ImageURL
+
+	// Step 1: Generate caption (if requested)
+	if input.RegenerateText {
+		e.jobService.UpdateProgress(ctx, job.ID, 10, 1, "ກຳລັງສ້າງຂໍ້ຄວາມ... (Generating caption...)")
+		
+		if e.aiService != nil {
+			regeneratedCaption, err := e.aiService.RegenerateCaption(ctx, &RegenerateCaptionRequest{
+				Brand:           &post.Brand,
+				OriginalCaption: post.Caption,
+				Feedback:        input.Feedback,
+				Theme:           post.Theme,
+				Platform:        post.PlatformTarget,
+			})
+			if err != nil {
+				log.Printf("⚠️ [POST_JOB] Caption generation failed: %v", err)
+				// Continue with image generation, don't fail the whole job
+			} else {
+				newCaption = regeneratedCaption
+				post.CaptionStatus = models.GenerationStatusSuccess
+				log.Printf("✅ [POST_JOB] Caption generated successfully")
+			}
+		}
+		
+		e.jobService.UpdateProgress(ctx, job.ID, 25, 1, "✅ ສ້າງຂໍ້ຄວາມສຳເລັດ (Caption generated)")
+	} else {
+		e.jobService.UpdateProgress(ctx, job.ID, 25, 1, "ຂ້າມການສ້າງຂໍ້ຄວາມ (Skipping caption)")
+	}
+
+	// Step 2: Generate image (if requested)
+	if input.RegenerateImage {
+		e.jobService.UpdateProgress(ctx, job.ID, 30, 2, "ກຳລັງສ້າງຮູບພາບ... (Generating image...)")
+		
+		if e.geminiImageService != nil {
+			// Fetch product info for better image generation
+			productName := ""
+			productPrice := ""
+			productImageURL := ""
+			var products []models.Product
+			e.db.Where("brand_id = ? AND status = ?", post.BrandID, "active").
+				Order("created_at DESC").
+				Limit(1).
+				Find(&products)
+			if len(products) > 0 {
+				productName = products[0].GetDisplayName()
+				productPrice = products[0].GetFormattedPrice()
+				if products[0].ImageURL != nil {
+					productImageURL = *products[0].ImageURL
+				}
+			}
+
+			// Build image prompt
+			captionAnalysis := AnalyzeCaption(newCaption)
+			baseImagePrompt := BuildImagePromptFromCaption(
+				newCaption,
+				productName,
+				productPrice,
+				productImageURL,
+				post.Brand.Name,
+				captionAnalysis,
+			)
+
+			imagePrompt := fmt.Sprintf(`%s
+
+User's specific request: %s
+
+IMPORTANT: Follow the user's request while maintaining professional e-commerce styling.`,
+				baseImagePrompt, input.Feedback)
+
+			var referenceURLs []string
+			if previousImageURL != "" {
+				referenceURLs = append(referenceURLs, previousImageURL)
+			}
+			if productImageURL != "" {
+				referenceURLs = append(referenceURLs, productImageURL)
+			}
+
+			e.jobService.UpdateProgress(ctx, job.ID, 50, 2, "ກຳລັງວາດຮູບດ້ວຍ AI... (AI drawing image...)")
+
+			result, err := e.geminiImageService.RegenerateImage(imagePrompt, input.Feedback, referenceURLs)
+			if err != nil {
+				log.Printf("⚠️ [POST_JOB] Image generation failed: %v", err)
+				post.ImageStatus = models.GenerationStatusFailed
+				failReason := fmt.Sprintf("Image generation failed: %v", err)
+				post.ImageFailReason = &failReason
+			} else {
+				newImageURL = result.ImageURL
+				post.ImageStatus = models.GenerationStatusSuccess
+				post.ImageSource = models.ImageSourceAIGenerated
+				post.ImageFailReason = nil
+				log.Printf("✅ [POST_JOB] Image generated and uploaded to S3")
+			}
+		}
+		
+		e.jobService.UpdateProgress(ctx, job.ID, 75, 2, "✅ ສ້າງຮູບພາບສຳເລັດ (Image generated)")
+	} else {
+		e.jobService.UpdateProgress(ctx, job.ID, 75, 2, "ຂ້າມການສ້າງຮູບ (Skipping image)")
+	}
+
+	// Step 3: Save to database
+	e.jobService.UpdateProgress(ctx, job.ID, 80, 3, "ກຳລັງບັນທຶກ... (Saving...)")
+
+	// Save conversation history
+	processingMs := int(time.Since(startTime).Milliseconds())
+	
+	// Build AI response message
+	var aiResponse string
+	if input.RegenerateText && input.RegenerateImage {
+		aiResponse = "✅ ອັບເດດຂໍ້ຄວາມ ແລະ ຮູບພາບແລ້ວ!"
+	} else if input.RegenerateText {
+		aiResponse = "✅ ອັບເດດຂໍ້ຄວາມແລ້ວ!"
+	} else if input.RegenerateImage {
+		if post.ImageStatus == models.GenerationStatusFailed {
+			aiResponse = "⚠️ ການສ້າງຮູບໃໝ່ບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່ ຫຼື ອັບໂຫຼດຮູບເອງ."
+		} else {
+			aiResponse = "✅ ສ້າງຮູບໃໝ່ແລ້ວ!"
+		}
+	}
+
+	// Save AI response to conversation history
+	convType := models.ConvTypeTextOnly
+	if input.RegenerateText && input.RegenerateImage {
+		convType = models.ConvTypeBoth
+	} else if input.RegenerateImage {
+		convType = models.ConvTypeImageOnly
+	}
+
+	assistantConv := models.PostConversation{
+		PostID:            input.PostID,
+		Role:              models.RoleAssistant,
+		Message:           aiResponse,
+		GeneratedCaption:  &newCaption,
+		GeneratedImageURL: &newImageURL,
+		ConversationType:  convType,
+		ProcessingTimeMs:  processingMs,
+	}
+	e.db.Create(&assistantConv)
+
+	// Save regeneration history
+	if input.RegenerateText || input.RegenerateImage {
+		regeneration := models.PostRegeneration{
+			PostID:           post.ID,
+			Feedback:         input.Feedback,
+			PreviousCaption:  previousCaption,
+			PreviousImageURL: previousImageURL,
+			NewCaption:       newCaption,
+			NewImageURL:      newImageURL,
+			RegenerateText:   input.RegenerateText,
+			RegenerateImage:  input.RegenerateImage,
+		}
+		e.db.Create(&regeneration)
+	}
+
+	// Update post
+	post.Caption = newCaption
+	post.ImageURL = newImageURL
+	post.LastFeedback = &input.Feedback
+	post.RegenerateCount++
+	e.db.Save(&post)
+
+	e.jobService.UpdateProgress(ctx, job.ID, 95, 4, "ກຳລັງສຳເລັດ... (Finalizing...)")
+
+	// Step 4: Complete job with result
+	result := models.PostGenerationResult{
+		PostID:           input.PostID,
+		Caption:          newCaption,
+		ImageURL:         newImageURL,
+		CaptionStatus:    string(post.CaptionStatus),
+		ImageStatus:      string(post.ImageStatus),
+		ProcessingTimeMs: int64(processingMs),
+	}
+
+	if err := e.jobService.CompleteJob(ctx, job.ID, result); err != nil {
+		return fmt.Errorf("failed to complete job: %w", err)
+	}
+
+	log.Printf("✅ [POST_JOB] Job %s completed in %dms", job.ID, processingMs)
+	return nil
+}
+
+// StartPostGenerationJob creates and starts a post generation job
+func (e *PostJobExecutor) StartPostGenerationJob(
+	ctx context.Context,
+	userID uuid.UUID,
+	brandID uuid.UUID,
+	postID uuid.UUID,
+	feedback string,
+	quickAction string,
+	regenerateText bool,
+	regenerateImage bool,
+) (*models.Job, error) {
+	// Create input data
+	input := models.PostGenerationInput{
+		PostID:          postID,
+		BrandID:         brandID,
+		Feedback:        feedback,
+		QuickAction:     quickAction,
+		RegenerateText:  regenerateText,
+		RegenerateImage: regenerateImage,
+	}
+
+	inputData, err := json.Marshal(input)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal input: %w", err)
+	}
+
+	// Determine job type
+	jobType := models.JobTypePostRegeneration
+	refType := "post"
+
+	// Create job
+	job, err := e.jobService.CreateJob(ctx, userID, models.CreateJobRequest{
+		JobType:       jobType,
+		BrandID:       &brandID,
+		ReferenceID:   &postID,
+		ReferenceType: &refType,
+		InputData:     inputData,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create job: %w", err)
+	}
+
+	// Execute job in background goroutine
+	go func() {
+		bgCtx := context.Background()
+		if err := e.ExecutePostGenerationJob(bgCtx, job); err != nil {
+			log.Printf("❌ [POST_JOB] Job %s failed: %v", job.ID, err)
+		}
+	}()
+
+	return job, nil
+}
+
+// PostJobWorker is a worker that processes post generation jobs from the queue
+type PostJobWorker struct {
+	executor *PostJobExecutor
+	running  bool
+}
+
+// NewPostJobWorker creates a new post job worker
+func NewPostJobWorker(executor *PostJobExecutor) *PostJobWorker {
+	return &PostJobWorker{
+		executor: executor,
+	}
+}
+
+// Start starts the worker
+func (w *PostJobWorker) Start(ctx context.Context) {
+	w.running = true
+	log.Printf("🏃 [POST_JOB_WORKER] Started")
+
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	for w.running {
+		select {
+		case <-ctx.Done():
+			w.running = false
+			return
+		case <-ticker.C:
+			w.processQueuedJobs(ctx)
+		}
+	}
+}
+
+// Stop stops the worker
+func (w *PostJobWorker) Stop() {
+	w.running = false
+	log.Printf("🛑 [POST_JOB_WORKER] Stopped")
+}
+
+func (w *PostJobWorker) processQueuedJobs(ctx context.Context) {
+	db := database.GetDB()
+
+	// Find queued jobs
+	var jobs []models.Job
+	err := db.Where("status = ?", models.JobStatusQueued).
+		Where("job_type IN ?", []models.JobType{
+			models.JobTypePostGeneration,
+			models.JobTypePostRegeneration,
+		}).
+		Order("created_at ASC").
+		Limit(5).
+		Find(&jobs).Error
+
+	if err != nil {
+		log.Printf("❌ [POST_JOB_WORKER] Failed to fetch jobs: %v", err)
+		return
+	}
+
+	for _, job := range jobs {
+		// Execute each job
+		if err := w.executor.ExecutePostGenerationJob(ctx, &job); err != nil {
+			log.Printf("❌ [POST_JOB_WORKER] Job %s failed: %v", job.ID, err)
+		}
+	}
+}

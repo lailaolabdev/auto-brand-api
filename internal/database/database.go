@@ -96,6 +96,8 @@ func Migrate() error {
 		&models.PromptTemplate{},           // AI prompt templates (Lao-focused)
 		&models.HostImage{},                // Brand presenter/host images
 		&models.PostConversation{},         // Chat-based post regeneration history
+		&models.Job{},                      // Async job queue with progress tracking
+		&models.JobProgressLog{},           // Job progress history logs
 	)
 
 	if err != nil {

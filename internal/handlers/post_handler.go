@@ -1651,6 +1651,126 @@ IMPORTANT: Follow the user's request while maintaining professional e-commerce s
 	})
 }
 
+// AsyncChatMessageRequest represents the request for async chat message
+type AsyncChatMessageRequest struct {
+	Message     string `json:"message"`
+	QuickAction string `json:"quick_action,omitempty"` // Optional: predefined quick actions
+}
+
+// SendChatMessageAsync handles chat-based content regeneration asynchronously
+// POST /posts/:id/chat/async
+// Returns immediately with a job ID, progress is sent via WebSocket
+func (h *PostHandler) SendChatMessageAsync(c *fiber.Ctx) error {
+	log.Printf("🔵 [POST_CHAT_ASYNC] SendChatMessageAsync - Request received")
+
+	userID, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	postID := c.Params("id")
+	postUUID, err := uuid.Parse(postID)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid post ID format",
+		})
+	}
+
+	var req AsyncChatMessageRequest
+	if err := c.BodyParser(&req); err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Invalid request body",
+		})
+	}
+
+	if req.Message == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Message is required",
+		})
+	}
+
+	db := database.GetDB()
+
+	// Find post with brand
+	var post models.Post
+	if err := db.Preload("Brand").
+		Joins("JOIN brand_profiles ON posts.brand_id = brand_profiles.id").
+		Where("posts.id = ? AND brand_profiles.user_id = ?", postUUID, userID).
+		First(&post).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Post not found",
+		})
+	}
+
+	// Check if already approved
+	if post.ApprovalStatus == models.ApprovalStatusApproved {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Cannot modify an approved post. Please unapprove first.",
+		})
+	}
+
+	// Check if there's already an active job for this post
+	jobService := services.NewJobService(db, nil) // WebSocket service will be injected via dependency
+	activeJobs, _ := jobService.GetActiveJobsForReference(c.Context(), "post", postUUID)
+	if len(activeJobs) > 0 {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+			"error":    "A generation job is already in progress for this post",
+			"job_id":   activeJobs[0].ID,
+			"job":      activeJobs[0].ToResponse(),
+		})
+	}
+
+	// Save user message to conversation history
+	userConv := models.PostConversation{
+		PostID:  postUUID,
+		Role:    models.RoleUser,
+		Message: req.Message,
+	}
+	db.Create(&userConv)
+
+	// Analyze what user wants to change
+	changeIntent := h.analyzeChangeIntent(req.Message)
+	log.Printf("🔍 [POST_CHAT_ASYNC] Intent analysis: text=%v, image=%v", changeIntent.ChangeText, changeIntent.ChangeImage)
+
+	// Create input data for the job
+	inputData, _ := json.Marshal(models.PostGenerationInput{
+		PostID:          postUUID,
+		BrandID:         post.BrandID,
+		Feedback:        req.Message,
+		QuickAction:     req.QuickAction,
+		RegenerateText:  changeIntent.ChangeText,
+		RegenerateImage: changeIntent.ChangeImage,
+	})
+
+	// Create the job
+	refType := "post"
+	job, err := jobService.CreateJob(c.Context(), userID, models.CreateJobRequest{
+		JobType:       models.JobTypePostRegeneration,
+		BrandID:       &post.BrandID,
+		ReferenceID:   &postUUID,
+		ReferenceType: &refType,
+		InputData:     inputData,
+	})
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to create job: " + err.Error(),
+		})
+	}
+
+	log.Printf("✅ [POST_CHAT_ASYNC] Created job %s for post %s", job.ID, postUUID)
+
+	// Return immediately with job info (202 Accepted)
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+		"message":         "Generation started. Progress will be sent via WebSocket.",
+		"job":             job.ToResponse(),
+		"user_message":    userConv,
+		"changes_planned": fiber.Map{
+			"text_change":  changeIntent.ChangeText,
+			"image_change": changeIntent.ChangeImage,
+		},
+	})
+}
+
 // ChangeIntent represents what the user wants to change
 type ChangeIntent struct {
 	ChangeText  bool

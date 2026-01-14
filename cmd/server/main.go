@@ -386,6 +386,16 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	categoryHandler := handlers.NewCategoryHandler() // Product categories (multi-level)
 	hostImageHandler := handlers.NewHostImageHandler(s3Service) // Host/presenter images for AI generation
 	postHandler := handlers.NewPostHandler(aiService, geminiImageService, cfg.JWTSecret) // Now with image regeneration and multi-page publishing
+	
+	// Job service and handler (async job management with progress tracking)
+	wsHub := services.GetWebSocketHub()
+	jobService := services.NewJobService(database.GetDB(), wsHub)
+	jobHandler := handlers.NewJobHandler(jobService)
+	
+	// Post job executor (background processing for post generation)
+	postJobExecutor := services.NewPostJobExecutor(database.GetDB(), jobService, aiService, geminiImageService)
+	_ = postJobExecutor // Will be used by job worker
+	
 	socialHandler := handlers.NewSocialHandler(
 		cfg.JWTSecret, // Encryption key for tokens
 		facebookService,
@@ -612,7 +622,8 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	posts.Post("/:id/retry-image", postHandler.RetryImageGeneration)           // Retry only image generation
 	posts.Post("/:id/upload-image", postHandler.UploadPostImage)               // Upload user's own image
 	posts.Get("/:id/chat", postHandler.GetChatHistory)                         // Get chat history for post
-	posts.Post("/:id/chat", postHandler.SendChatMessage)                       // Chat-based regeneration
+	posts.Post("/:id/chat", postHandler.SendChatMessage)                       // Chat-based regeneration (sync - legacy)
+	posts.Post("/:id/chat/async", postHandler.SendChatMessageAsync)            // Chat-based regeneration (async with job)
 	posts.Delete("/:id/chat", postHandler.ClearChatHistory)                    // Clear chat history
 	posts.Delete("/:id", postHandler.DeletePost)
 
@@ -648,6 +659,15 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	notifications.Get("/:id", notificationHandler.GetNotification)                              // Get specific notification
 	notifications.Patch("/:id/read", notificationHandler.MarkAsRead)                            // Mark as read
 	notifications.Delete("/:id", notificationHandler.DeleteNotification)                        // Delete notification
+
+	// Job management endpoints (async job tracking)
+	jobs := v1.Group("/jobs", authMiddleware)
+	jobs.Get("/", jobHandler.GetJobs)                          // List user's jobs
+	jobs.Get("/active", jobHandler.GetActiveJobs)              // Get active (queued/processing) jobs
+	jobs.Get("/reference/:type/:id", jobHandler.GetJobsForReference) // Get jobs for a reference (e.g., post)
+	jobs.Get("/:id", jobHandler.GetJob)                        // Get specific job status
+	jobs.Post("/:id/cancel", jobHandler.CancelJob)             // Cancel a job
+	jobs.Post("/:id/retry", jobHandler.RetryJob)               // Retry a failed job
 
 	// --- Admin/Testing Routes (Protected) ---
 	admin := v1.Group("/admin", authMiddleware)

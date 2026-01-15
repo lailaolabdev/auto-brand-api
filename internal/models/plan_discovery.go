@@ -110,13 +110,56 @@ type PlanDiscoveryOptions struct {
 	PostingSchedules []PlanPostingSchedule `json:"posting_schedules"`
 }
 
-// PlanDiscoveryInput represents user's discovery flow input
+// PlanDiscoveryInput represents user's discovery flow input (basic)
 type PlanDiscoveryInput struct {
 	PersonaID      string `json:"persona_id"`
 	UserIntro      string `json:"user_intro"`
 	SuccessGoalID  string `json:"success_goal_id"`
 	ComfortLevelID string `json:"comfort_level_id"`
 	VisualStyleID  string `json:"visual_style_id"`
+}
+
+// PlanDiscoveryInputFull extends PlanDiscoveryInput with full asset context
+// This allows AI to generate smarter strategies based on available assets
+type PlanDiscoveryInputFull struct {
+	// Basic discovery inputs
+	PersonaID      string `json:"persona_id"`
+	UserIntro      string `json:"user_intro"`
+	SuccessGoalID  string `json:"success_goal_id"`
+	ComfortLevelID string `json:"comfort_level_id"`
+	VisualStyleID  string `json:"visual_style_id"`
+	
+	// Asset context - what the user has available
+	HasProducts        bool          `json:"has_products"`
+	ProductCount       int           `json:"product_count"`
+	SelectedProductIDs []string      `json:"selected_product_ids,omitempty"`
+	HasHostImages      bool          `json:"has_host_images"`
+	HostImageCount     int           `json:"host_image_count"`
+	HasLogo            bool          `json:"has_logo"`
+	
+	// Product details for AI context
+	Products []ProductContextInfo `json:"products,omitempty"`
+}
+
+// ProductContextInfo provides product details for AI context
+type ProductContextInfo struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	ImageURL    string   `json:"image_url,omitempty"`
+	Price       float64  `json:"price,omitempty"`
+	Category    string   `json:"category,omitempty"`
+}
+
+// AssetContext provides information about available brand assets
+// Used by AI to generate context-aware strategies and prompts
+type AssetContext struct {
+	HasProducts        bool                 `json:"has_products"`
+	ProductCount       int                  `json:"product_count"`
+	HasHostImages      bool                 `json:"has_host_images"`
+	HostImageCount     int                  `json:"host_image_count"`
+	HasLogo            bool                 `json:"has_logo"`
+	Products           []ProductContextInfo `json:"products,omitempty"`
 }
 
 // AIGeneratedStrategy represents the AI-generated strategy

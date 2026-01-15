@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"fmt"
+
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 
@@ -58,10 +60,10 @@ func (h *PlanDiscoveryHandler) GetDiscoveryOptions(c *fiber.Ctx) error {
 	return c.JSON(options)
 }
 
-// GenerateStrategy generates an AI strategy based on discovery input
+// GenerateStrategy generates an AI strategy based on discovery input (with full context)
 // POST /api/v1/content-plans/discovery/generate-strategy
 func (h *PlanDiscoveryHandler) GenerateStrategy(c *fiber.Ctx) error {
-	var input models.PlanDiscoveryInput
+	var input models.PlanDiscoveryInputFull
 	if err := c.BodyParser(&input); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
 	}
@@ -99,8 +101,21 @@ func (h *PlanDiscoveryHandler) GenerateStrategy(c *fiber.Ctx) error {
 		h.DB.First(&postingSchedule, "id = ?", "light")
 	}
 
-	// Generate AI strategy based on selections
-	strategy := generateSmartStrategy(persona, successGoal, comfortLevel, visualStyle, postingSchedule, input.UserIntro)
+	// Build asset context for smarter AI generation
+	assetContext := models.AssetContext{
+		HasProducts:    input.HasProducts,
+		ProductCount:   input.ProductCount,
+		HasHostImages:  input.HasHostImages,
+		HostImageCount: input.HostImageCount,
+		HasLogo:        input.HasLogo,
+		Products:       input.Products,
+	}
+
+	// Generate AI strategy based on selections AND asset context
+	strategy := generateSmartStrategyWithContext(
+		persona, successGoal, comfortLevel, visualStyle, 
+		postingSchedule, input.UserIntro, assetContext,
+	)
 
 	return c.JSON(fiber.Map{
 		"strategy":         strategy,
@@ -112,7 +127,50 @@ func (h *PlanDiscoveryHandler) GenerateStrategy(c *fiber.Ctx) error {
 	})
 }
 
-// generateSmartStrategy creates a personalized strategy based on user inputs
+// generateSmartStrategyWithContext creates a personalized strategy with full asset context
+func generateSmartStrategyWithContext(
+	persona models.PlanPersona,
+	goal models.PlanSuccessGoal,
+	comfort models.PlanComfortLevel,
+	style models.PlanVisualStyle,
+	schedule models.PlanPostingSchedule,
+	userIntro string,
+	assets models.AssetContext,
+) models.AIGeneratedStrategy {
+	strategy := generateSmartStrategy(persona, goal, comfort, style, schedule, userIntro)
+	
+	// Enhance recommendations based on asset context
+	if assets.HasProducts && persona.ID == "product_sales" {
+		strategy.Recommendations = append(strategy.Recommendations, 
+			fmt.Sprintf("Your %d products will be featured automatically in AI-generated content.", assets.ProductCount))
+	}
+	
+	if assets.HasHostImages && (comfort.ID == "love_camera" || comfort.ID == "sometimes") {
+		strategy.Recommendations = append(strategy.Recommendations,
+			fmt.Sprintf("AI will use your %d photos to create personalized, authentic content.", assets.HostImageCount))
+	}
+	
+	if !assets.HasHostImages && comfort.ID == "love_camera" {
+		strategy.Recommendations = append(strategy.Recommendations,
+			"💡 Tip: Add your photos in Settings to enable personalized image generation.")
+	}
+	
+	if !assets.HasProducts && persona.ID == "product_sales" {
+		strategy.Recommendations = append(strategy.Recommendations,
+			"💡 Tip: Add your products in Settings to feature them in AI-generated content.")
+	}
+	
+	// Adjust image style hints based on assets
+	if assets.HasHostImages && comfort.ID != "behind_scenes" {
+		strategy.ImageStyle = strategy.ImageStyle + " | AI will incorporate your personal photos"
+	} else if assets.HasProducts {
+		strategy.ImageStyle = strategy.ImageStyle + " | AI will feature your product images"
+	}
+	
+	return strategy
+}
+
+// generateSmartStrategy creates a personalized strategy based on user inputs (base version)
 func generateSmartStrategy(
 	persona models.PlanPersona,
 	goal models.PlanSuccessGoal,

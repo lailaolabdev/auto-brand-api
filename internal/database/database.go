@@ -99,6 +99,12 @@ func Migrate() error {
 		&models.PostConversation{},         // Chat-based post regeneration history
 		&models.Job{},                      // Async job queue with progress tracking
 		&models.JobProgressLog{},           // Job progress history logs
+		// Plan Discovery Options (AI-guided content plan creation)
+		&models.PlanPersona{},              // "Who are you?" options
+		&models.PlanSuccessGoal{},          // "What would success look like?" options
+		&models.PlanComfortLevel{},         // Camera comfort level options
+		&models.PlanVisualStyle{},          // Visual style preference options
+		&models.PlanPostingSchedule{},      // Posting schedule options
 	)
 
 	if err != nil {
@@ -394,6 +400,97 @@ func Migrate() error {
 
 	log.Println("✅ Database migrations and indexes completed")
 
+	// Seed plan discovery options if empty
+	if err := seedPlanDiscoveryOptions(); err != nil {
+		log.Printf("⚠️ Warning: Could not seed plan discovery options: %v", err)
+	}
+
+	return nil
+}
+
+// seedPlanDiscoveryOptions seeds the initial data for plan discovery flow
+func seedPlanDiscoveryOptions() error {
+	log.Println("🔄 Checking plan discovery seed data...")
+
+	// Seed Personas
+	var personaCount int64
+	DB.Model(&models.PlanPersona{}).Count(&personaCount)
+	if personaCount == 0 {
+		log.Println("📝 Seeding plan personas...")
+		personas := []models.PlanPersona{
+			{ID: "personal_brand", Emoji: "👔", Title: "Building My Personal Brand", Subtitle: "CEO, Founder, Professional, Expert", Description: "Perfect for individuals who want to establish themselves as thought leaders in their industry", ExampleIntro: "I'm CEO of APPZAP, a data-driven restaurant ecosystem company", SortOrder: 1, IsActive: true},
+			{ID: "product_sales", Emoji: "🏪", Title: "Selling Products or Services", Subtitle: "Shop Owner, E-commerce, Service Provider", Description: "Ideal for businesses focused on promoting products and driving sales", ExampleIntro: "I sell handmade organic skincare products online", SortOrder: 2, IsActive: true},
+			{ID: "content_creator", Emoji: "🎨", Title: "Creating Content & Growing Audience", Subtitle: "Influencer, Creator, Blogger", Description: "For creators who want to grow their following and engagement", ExampleIntro: "I create cooking videos and share recipes", SortOrder: 3, IsActive: true},
+			{ID: "local_business", Emoji: "🏠", Title: "Promoting My Local Business", Subtitle: "Restaurant, Cafe, Salon, Service", Description: "Perfect for local businesses wanting to attract nearby customers", ExampleIntro: "I own a coffee shop in downtown Vientiane", SortOrder: 4, IsActive: true},
+		}
+		if err := DB.Create(&personas).Error; err != nil {
+			return err
+		}
+	}
+
+	// Seed Success Goals
+	var goalCount int64
+	DB.Model(&models.PlanSuccessGoal{}).Count(&goalCount)
+	if goalCount == 0 {
+		log.Println("📝 Seeding plan success goals...")
+		goals := []models.PlanSuccessGoal{
+			{ID: "brand_awareness", Emoji: "🌟", Title: "Everyone Knows My Name", Subtitle: "Build recognition & visibility", Description: "Focus on getting your name and brand in front of as many people as possible", RecommendedFrequency: "1_per_day", SortOrder: 1, IsActive: true},
+			{ID: "drive_sales", Emoji: "💰", Title: "My Sales Go Through The Roof", Subtitle: "Convert followers to customers", Description: "Strategic content designed to showcase products and drive purchase decisions", RecommendedFrequency: "2_per_day", SortOrder: 2, IsActive: true},
+			{ID: "build_authority", Emoji: "🎯", Title: "I'm THE Expert In My Field", Subtitle: "Establish thought leadership", Description: "Position yourself as the go-to expert that everyone trusts and respects", RecommendedFrequency: "1_per_day", SortOrder: 3, IsActive: true},
+			{ID: "grow_business", Emoji: "📈", Title: "My Business Grows Bigger", Subtitle: "Scale and expand reach", Description: "Content strategy focused on sustainable growth and expansion", RecommendedFrequency: "1_per_day", SortOrder: 4, IsActive: true},
+		}
+		if err := DB.Create(&goals).Error; err != nil {
+			return err
+		}
+	}
+
+	// Seed Comfort Levels
+	var comfortCount int64
+	DB.Model(&models.PlanComfortLevel{}).Count(&comfortCount)
+	if comfortCount == 0 {
+		log.Println("📝 Seeding plan comfort levels...")
+		levels := []models.PlanComfortLevel{
+			{ID: "love_camera", Emoji: "😊", Title: "Love It! Show My Face", Subtitle: "I'm comfortable appearing in content", ImageStyleHint: "Include person in images, professional headshots, speaking poses, lifestyle shots with face visible", ContentStyleHint: "Personal stories, talking-head style content, face-to-face testimonials", SortOrder: 1, IsActive: true},
+			{ID: "sometimes", Emoji: "😐", Title: "Sometimes, Not Always", Subtitle: "Mix of personal and product-focused", ImageStyleHint: "Mix of product shots and occasional lifestyle images, silhouette shots, side profile acceptable", ContentStyleHint: "Balance between personal insights and product/service focused content", SortOrder: 2, IsActive: true},
+			{ID: "behind_scenes", Emoji: "😅", Title: "Prefer To Stay Behind The Scenes", Subtitle: "Focus on my work, not me", ImageStyleHint: "Product-only images, workspace shots, hands-only images, no face required, team shots from behind", ContentStyleHint: "Behind-the-scenes content, product showcases, industry insights, quotes and graphics", SortOrder: 3, IsActive: true},
+		}
+		if err := DB.Create(&levels).Error; err != nil {
+			return err
+		}
+	}
+
+	// Seed Visual Styles
+	var styleCount int64
+	DB.Model(&models.PlanVisualStyle{}).Count(&styleCount)
+	if styleCount == 0 {
+		log.Println("📝 Seeding plan visual styles...")
+		styles := []models.PlanVisualStyle{
+			{ID: "clean_professional", Emoji: "✨", Title: "Clean & Professional", Subtitle: "Minimalist, corporate, trustworthy", PreviewImageURL: "https://images.unsplash.com/photo-1497366216548-37526070297c?w=400", ImagePromptHints: "Clean white background, minimalist design, professional lighting, corporate aesthetic, sharp focus", FontStyle: "modern", SortOrder: 1, IsActive: true},
+			{ID: "bold_colorful", Emoji: "🎨", Title: "Bold & Colorful", Subtitle: "Eye-catching, energetic, playful", PreviewImageURL: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=400", ImagePromptHints: "Vibrant colors, dynamic composition, bold contrast, energetic mood, playful elements", FontStyle: "playful", SortOrder: 2, IsActive: true},
+			{ID: "warm_friendly", Emoji: "☀️", Title: "Warm & Friendly", Subtitle: "Approachable, cozy, authentic", PreviewImageURL: "https://images.unsplash.com/photo-1556745757-8d76bdb6984b?w=400", ImagePromptHints: "Warm tones, natural lighting, cozy atmosphere, authentic feel, soft shadows", FontStyle: "friendly", SortOrder: 3, IsActive: true},
+			{ID: "dark_elegant", Emoji: "🌙", Title: "Dark & Elegant", Subtitle: "Sophisticated, luxury, premium", PreviewImageURL: "https://images.unsplash.com/photo-1557683316-973673baf926?w=400", ImagePromptHints: "Dark background, elegant lighting, premium feel, sophisticated composition, gold accents", FontStyle: "elegant", SortOrder: 4, IsActive: true},
+		}
+		if err := DB.Create(&styles).Error; err != nil {
+			return err
+		}
+	}
+
+	// Seed Posting Schedules
+	var scheduleCount int64
+	DB.Model(&models.PlanPostingSchedule{}).Count(&scheduleCount)
+	if scheduleCount == 0 {
+		log.Println("📝 Seeding plan posting schedules...")
+		schedules := []models.PlanPostingSchedule{
+			{ID: "light", Title: "Light (1/day)", PostsPerDay: 1, PostingTimes: []string{"19:00"}, BestFor: []string{"personal_brand", "build_authority"}, Description: "Perfect for building thought leadership without overwhelming your audience", SortOrder: 1, IsActive: true},
+			{ID: "moderate", Title: "Moderate (2/day)", PostsPerDay: 2, PostingTimes: []string{"09:00", "19:00"}, BestFor: []string{"product_sales", "drive_sales"}, Description: "Ideal balance for product promotion - morning awareness, evening purchase intent", SortOrder: 2, IsActive: true},
+			{ID: "active", Title: "Active (3/day)", PostsPerDay: 3, PostingTimes: []string{"09:00", "13:00", "19:00"}, BestFor: []string{"content_creator", "brand_awareness"}, Description: "Maximum visibility for rapid growth and engagement", SortOrder: 3, IsActive: true},
+		}
+		if err := DB.Create(&schedules).Error; err != nil {
+			return err
+		}
+	}
+
+	log.Println("✅ Plan discovery seed data ready")
 	return nil
 }
 

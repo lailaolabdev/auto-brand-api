@@ -409,6 +409,9 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Content plan handler (AI-powered content strategy) - uses strategyService from main()
 	contentPlanHandler := handlers.NewContentPlanHandler(strategyService)
 	
+	// Plan discovery handler (AI-guided content plan creation flow)
+	planDiscoveryHandler := handlers.NewPlanDiscoveryHandler(database.GetDB())
+	
 	// Pricing handler (content plan pricing - LAK, THB, USD)
 	pricingHandler := handlers.NewPricingHandler()
 
@@ -640,6 +643,13 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	// Content plan endpoints (access by plan_id)
 	contentPlans := v1.Group("/content-plans", authMiddleware)
 	contentPlans.Get("/pricing", pricingHandler.GetContentPlanPricing)         // Get pricing options (LAK, THB, USD)
+	
+	// Plan Discovery Flow (AI-guided content plan creation)
+	contentPlans.Get("/discovery/options", planDiscoveryHandler.GetDiscoveryOptions)       // Get all discovery options
+	contentPlans.Post("/discovery/generate-strategy", planDiscoveryHandler.GenerateStrategy) // Generate AI strategy
+	contentPlans.Get("/discovery/personas/:id", planDiscoveryHandler.GetPersona)           // Get single persona
+	contentPlans.Put("/discovery/personas/:id", planDiscoveryHandler.UpdatePersona)        // Update persona (admin)
+	
 	contentPlans.Get("/:plan_id", contentPlanHandler.GetContentPlan)           // Get specific plan
 	contentPlans.Put("/:plan_id", contentPlanHandler.UpdateContentPlan)        // Update plan metadata
 	contentPlans.Get("/:plan_id/posts", contentPlanHandler.GetPlanPosts)       // Get all posts in plan

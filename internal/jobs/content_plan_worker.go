@@ -258,7 +258,7 @@ func (w *ContentPlanWorker) generatePostsWithProgress(ctx context.Context, plan 
 			Limit(10).
 			Find(&products)
 
-		// Generate single post with AI
+		// Generate single post with AI (persona-aware)
 		post, err := w.generateSinglePost(ctx, brand, plan, theme, goals, scheduledTime, products)
 		if err != nil {
 			log.Printf("🔴 [CONTENT_PLAN_WORKER] Failed to generate post %d (theme: %s): %v", i+1, theme, err)
@@ -364,9 +364,10 @@ func (w *ContentPlanWorker) updatePlanStatus(plan *models.ContentPlan, status, m
 
 // generateSinglePost generates a single post using AI with TEXT-FIRST approach
 // Industry Standard Flow: Generate text first → Analyze text → Generate matching image
+// Now PERSONA-AWARE: Different prompts for different content strategies
 func (w *ContentPlanWorker) generateSinglePost(ctx context.Context, brand *models.BrandProfile, plan *models.ContentPlan, theme string, goals []string, scheduledTime time.Time, products []models.Product) (*models.Post, error) {
 	log.Printf("🎨 [CONTENT_PLAN_WORKER] Generating post for brand: %s, theme: %s", brand.Name, theme)
-	log.Printf("📋 [CONTENT_PLAN_WORKER] Using TEXT-FIRST approach (Industry Standard)")
+	log.Printf("🎭 [CONTENT_PLAN_WORKER] Persona: %s (TEXT-FIRST approach)", plan.PersonaID)
 
 	// Detect product category for template selection
 	category := w.templateService.DetectCategoryFromProducts(products, brand.Industry)
@@ -375,11 +376,11 @@ func (w *ContentPlanWorker) generateSinglePost(ctx context.Context, brand *model
 	// Get the appropriate template
 	template, err := w.templateService.GetTemplate(ctx, category, "facebook", models.PostTypeProductShowcase, models.LanguageLao)
 	if err != nil {
-		log.Printf("⚠️ [CONTENT_PLAN_WORKER] Template lookup error: %v, using defaults", err)
+		log.Printf("⚠️ [CONTENT_PLAN_WORKER] Template lookup error: %v, using persona-aware defaults", err)
 	}
 
-	// Build template context
-	templateCtx := w.buildTemplateContext(brand, products, theme, goals)
+	// Build template context (now includes persona context)
+	templateCtx := w.buildTemplateContext(brand, plan, products, theme, goals)
 
 	// Fill the template (for text generation prompt)
 	filledTemplate := w.templateService.FillTemplate(template, templateCtx)
@@ -573,7 +574,8 @@ func truncateString(s string, maxLen int) string {
 }
 
 // buildTemplateContext creates the context for template filling
-func (w *ContentPlanWorker) buildTemplateContext(brand *models.BrandProfile, products []models.Product, theme string, goals []string) *services.TemplateContext {
+// Now includes persona context for persona-aware AI prompts
+func (w *ContentPlanWorker) buildTemplateContext(brand *models.BrandProfile, plan *models.ContentPlan, products []models.Product, theme string, goals []string) *services.TemplateContext {
 	ctx := &services.TemplateContext{
 		BrandName:    brand.Name,
 		BrandTone:    brand.Tone,
@@ -584,9 +586,19 @@ func (w *ContentPlanWorker) buildTemplateContext(brand *models.BrandProfile, pro
 		Platform:     "facebook",
 		PostType:     models.PostTypeProductShowcase,
 		Language:     models.LanguageLao,
+		
+		// Discovery Flow Context (for persona-aware prompts)
+		PersonaID:      plan.PersonaID,
+		UserIntro:      plan.UserIntro,
+		SuccessGoalID:  plan.SuccessGoalID,
+		ComfortLevelID: plan.ComfortLevelID,
+		VisualStyleID:  plan.VisualStyleID,
 	}
 
-	// Add product info if available
+	// Log persona context for debugging
+	log.Printf("🎭 [TEMPLATE_CONTEXT] PersonaID: %s, UserIntro: %s", plan.PersonaID, truncateString(plan.UserIntro, 50))
+
+	// Add product info if available (mainly for product_sales and local_business personas)
 	if len(products) > 0 {
 		product := products[0]
 		ctx.ProductName = product.GetDisplayName()
@@ -600,14 +612,22 @@ func (w *ContentPlanWorker) buildTemplateContext(brand *models.BrandProfile, pro
 		if product.Category != nil {
 			ctx.ProductCategory = *product.Category
 		}
+	} else if plan.PersonaID == "personal_brand" || plan.PersonaID == "content_creator" {
+		// For personal brand and content creator, set placeholders
+		ctx.ProductName = ""
+		ctx.ProductPrice = ""
+		ctx.ProductDesc = ""
 	}
 
-	// Get host image if available
+	// Get host image if available (mainly for personal_brand and content_creator personas)
 	hostImage, err := w.templateService.GetDefaultHostImage(context.Background(), brand.ID)
 	if err == nil && hostImage != nil {
 		ctx.HostName = hostImage.Name
 		ctx.HostImageURL = hostImage.ImageURL
 		ctx.HostGender = hostImage.Gender
+		log.Printf("👤 [TEMPLATE_CONTEXT] Host image found: %s (%s)", hostImage.Name, hostImage.Gender)
+	} else if plan.PersonaID == "personal_brand" || plan.PersonaID == "content_creator" {
+		log.Printf("⚠️ [TEMPLATE_CONTEXT] No host image for personal brand/creator - AI will generate generic person")
 	}
 
 	return ctx

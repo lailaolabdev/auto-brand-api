@@ -37,6 +37,13 @@ type CreateContentPlanRequest struct {
 	PostingTimes   []string `json:"posting_times" validate:"required"`
 	Duration       string   `json:"duration" validate:"required"` // "3_days", "7_days", "1_month", "3_months", "6_months"
 	PostsCount     int      `json:"posts_count" validate:"required,min=1,max=200"`
+	
+	// Discovery Flow Context (for persona-aware AI prompts)
+	PersonaID       string `json:"persona_id"`        // personal_brand, product_sales, content_creator, local_business
+	UserIntro       string `json:"user_intro"`        // User's self-description
+	SuccessGoalID   string `json:"success_goal_id"`   // brand_awareness, drive_sales, build_authority, business_growth
+	ComfortLevelID  string `json:"comfort_level_id"`  // love_camera, sometimes, behind_scenes
+	VisualStyleID   string `json:"visual_style_id"`   // clean_professional, bold_colorful, etc.
 }
 
 // CreateContentPlan generates an AI-powered content plan
@@ -99,6 +106,8 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 
 	log.Printf("🔵 [CONTENT_PLAN] CreateContentPlan - Goals: %v, Themes: %v, Duration: %s, Posts: %d",
 		req.Goals, req.ContentThemes, req.Duration, req.PostsCount)
+	log.Printf("🎭 [CONTENT_PLAN] CreateContentPlan - Persona: %s, Goal: %s, Comfort: %s, Style: %s",
+		req.PersonaID, req.SuccessGoalID, req.ComfortLevelID, req.VisualStyleID)
 
 	// Convert arrays to JSON
 	goalsJSON, _ := json.Marshal(req.Goals)
@@ -125,6 +134,12 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 		RetryCount:         0,
 		MaxRetries:         3,
 		Message:            &message,
+		// Discovery Flow Context (for persona-aware AI prompts)
+		PersonaID:      req.PersonaID,
+		UserIntro:      req.UserIntro,
+		SuccessGoalID:  req.SuccessGoalID,
+		ComfortLevelID: req.ComfortLevelID,
+		VisualStyleID:  req.VisualStyleID,
 	}
 	plan.EndDate = plan.CalculateEndDate()
 

@@ -50,6 +50,13 @@ type TemplateContext struct {
 
 	// Lao-specific
 	Language string
+	
+	// Discovery Flow Context (for persona-aware prompts)
+	PersonaID       string // personal_brand, product_sales, content_creator, local_business
+	UserIntro       string // User's self-description
+	SuccessGoalID   string // brand_awareness, drive_sales, build_authority, business_growth
+	ComfortLevelID  string // love_camera, sometimes, behind_scenes
+	VisualStyleID   string // clean_professional, bold_colorful, etc.
 }
 
 // FilledTemplate represents a template filled with dynamic data
@@ -191,69 +198,25 @@ func (s *TemplateService) fillPlaceholders(template string, ctx *TemplateContext
 }
 
 // getDefaultFilledTemplate returns default prompts when no template exists
+// PERSONA-AWARE: Different prompts for different content strategies
 func (s *TemplateService) getDefaultFilledTemplate(ctx *TemplateContext) *FilledTemplate {
-	// Build default Lao text prompt
-	textPrompt := fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາໂຊຊຽວມີເດຍມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+	var textPrompt, imagePrompt string
+	var includeHost bool
+	var imageStyle, background string
 
-ຂໍ້ມູນແບຣນ:
-- ຊື່ແບຣນ: %s
-- ອຸດສາຫະກຳ: %s
-- ນ້ຳສຽງ: %s
-
-ສິນຄ້າ:
-- ຊື່ສິນຄ້າ: %s
-- ລາຄາ: %s
-- ລາຍລະອຽດ: %s
-
-ຫົວຂໍ້ເນື້ອຫາ: %s
-ເປົ້າໝາຍ: %s
-ແພລດຟອມ: %s
-
-ໜ້າວຽກ:
-ສ້າງຄຳບັນຍາຍພາສາລາວສຳລັບໂພສໂຊຊຽວມີເດຍ.
-- ຂຽນເປັນພາສາລາວແທ້ໆ ເປັນທຳມະຊາດ
-- ໃສ່ emoji 2-3 ອັນ ທີ່ກ່ຽວຂ້ອງ
-- ໃສ່ hashtag ພາສາລາວ 3-5 ອັນ
-- ຫຼີກເວັ້ນການຂຽນທີ່ເບິ່ງຄື AI
-- ຂຽນໃຫ້ດຶງດູດ ແລະ ເໝາະກັບຄົນລາວ
-
-ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
-		ctx.BrandName,
-		ctx.Industry,
-		ctx.BrandTone,
-		ctx.ProductName,
-		ctx.ProductPrice,
-		ctx.ProductDesc,
-		ctx.Theme,
-		strings.Join(ctx.Goals, ", "),
-		ctx.Platform,
-	)
-
-	// Build default image prompt
-	imagePrompt := fmt.Sprintf(`Professional product photography for social media marketing in Laos.
-
-Product: %s
-Brand: %s
-Style: Clean, modern, professional
-Platform: %s
-
-Scene description:
-- High-quality product shot
-- Clean background with subtle gradient
-- Professional studio lighting
-- Product placed prominently in frame
-- Modern, appealing composition
-- Suitable for Lao market
-
-Technical specifications:
-- High resolution (1080x1080)
-- Sharp focus on product
-- Vibrant but natural colors
-- Professional commercial photography style`,
-		ctx.ProductName,
-		ctx.BrandName,
-		ctx.Platform,
-	)
+	switch ctx.PersonaID {
+	case "personal_brand":
+		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getPersonalBrandPrompts(ctx)
+	case "content_creator":
+		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getContentCreatorPrompts(ctx)
+	case "local_business":
+		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getLocalBusinessPrompts(ctx)
+	case "product_sales":
+		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getProductSalesPrompts(ctx)
+	default:
+		// Fallback to product-focused for unknown personas
+		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getProductSalesPrompts(ctx)
+	}
 
 	return &FilledTemplate{
 		TextPrompt:  textPrompt,
@@ -263,14 +226,357 @@ Technical specifications:
 			"artificial looking", "plastic texture", "blurry",
 			"low quality", "watermark", "text overlay",
 		},
-		LaoExpressions: []string{
-			"ງາມຫຼາຍ", "ຄຸນນະພາບດີ", "ລາຄາພິເສດ", "ຂາຍດີ",
-		},
-		ImageStyle:      "product photography",
-		Lighting:        "studio lighting",
-		Background:      "clean gradient",
-		IncludeHost:     false,
+		LaoExpressions: s.getLaoExpressionsForPersona(ctx.PersonaID),
+		ImageStyle:     imageStyle,
+		Lighting:       "professional lighting",
+		Background:     background,
+		IncludeHost:    includeHost,
+		HostImageURL:   ctx.HostImageURL,
 		ProductImageURL: ctx.ProductImageURL,
+	}
+}
+
+// ============================================================
+// PERSONA 1: PERSONAL BRAND (CEO, Founder, Expert)
+// Focus: Thought leadership, expertise, personal journey
+// ============================================================
+func (s *TemplateService) getPersonalBrandPrompts(ctx *TemplateContext) (textPrompt, imagePrompt string, includeHost bool, imageStyle, background string) {
+	userIntro := ctx.UserIntro
+	if userIntro == "" {
+		userIntro = fmt.Sprintf("ຜູ້ນຳໃນ %s", ctx.Industry)
+	}
+
+	textPrompt = fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາ Personal Branding ມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+===== ຂໍ້ມູນບຸກຄົນ =====
+- ຊື່/ແບຣນ: %s
+- ອຸດສາຫະກຳ: %s
+- ແນະນຳຕົວເອງ: %s
+- ເປົ້າໝາຍ: ສ້າງ Personal Brand ໃຫ້ເປັນທີ່ຮູ້ຈັກ
+
+===== ຫົວຂໍ້ເນື້ອຫາ: %s =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວສຳລັບ Personal Branding Post.
+
+ຄຳແນະນຳ:
+1. ✅ ເນັ້ນຄວາມຊ່ຽວຊານ ແລະ ປະສົບການ
+2. ✅ ແບ່ງປັນຄວາມຮູ້ ແລະ ຄຳແນະນຳ
+3. ✅ ເລົ່າເລື່ອງສ່ວນຕົວ ຫຼື ບົດຮຽນ
+4. ✅ ສ້າງຄວາມໄວ້ວາງໃຈ ແລະ ຄວາມໜ້າເຊື່ອຖື
+5. ❌ ບໍ່ຂາຍສິນຄ້າ ຫຼື ໂປໂມຊັ່ນ
+6. ❌ ບໍ່ເອົາສິນຄ້າມາໂຄສະນາ
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 2-3 ອັນ ທີ່ເໝາະສົມ
+- ໃສ່ hashtag ພາສາລາວ 3-5 ອັນ ກ່ຽວກັບ personal brand, ຄວາມຊ່ຽວຊານ
+- ຂຽນໃຫ້ເປັນທຳມະຊາດ ຄືກັບຄົນເວົ້າ
+- ສ້າງຄວາມຮູ້ສຶກເປັນຜູ້ນຳທີ່ໜ້າຕິດຕາມ
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+		ctx.BrandName,
+		ctx.Industry,
+		userIntro,
+		ctx.Theme,
+	)
+
+	// Image prompt for personal brand - focus on the person, not products
+	imagePrompt = fmt.Sprintf(`Professional personal branding photography for social media in Laos.
+
+===== SUBJECT =====
+- A confident professional %s leader
+- Industry: %s
+- Mood: Authoritative, approachable, inspiring
+
+===== SCENE =====
+- Professional portrait or lifestyle shot
+- The person is the focus (NOT products)
+- Modern office, conference, or inspirational setting
+- Body language shows confidence and expertise
+
+===== STYLE =====
+- High-end professional photography
+- Clean, modern aesthetic
+- Warm, inviting lighting
+- Background: modern workspace or neutral gradient
+- Colors: professional but approachable
+
+===== TECHNICAL =====
+- High resolution (1080x1080)
+- Sharp focus on face/person
+- Professional lighting
+- Social media optimized
+
+DO NOT include: products, price tags, promotional text, sales messaging`,
+		ctx.HostGender,
+		ctx.Industry,
+	)
+
+	includeHost = true
+	imageStyle = "professional portrait photography"
+	background = "modern workspace"
+	return
+}
+
+// ============================================================
+// PERSONA 2: PRODUCT SALES (Shop Owner, E-commerce)
+// Focus: Products, features, benefits, promotions
+// ============================================================
+func (s *TemplateService) getProductSalesPrompts(ctx *TemplateContext) (textPrompt, imagePrompt string, includeHost bool, imageStyle, background string) {
+	textPrompt = fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາຂາຍສິນຄ້າມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+===== ຂໍ້ມູນແບຣນ =====
+- ຊື່ແບຣນ: %s
+- ອຸດສາຫະກຳ: %s
+
+===== ຂໍ້ມູນສິນຄ້າ =====
+- ຊື່ສິນຄ້າ: %s
+- ລາຄາ: %s
+- ລາຍລະອຽດ: %s
+- ໝວດໝູ່: %s
+
+===== ຫົວຂໍ້ເນື້ອຫາ: %s =====
+===== ເປົ້າໝາຍ: %s =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວເພື່ອຂາຍສິນຄ້າ.
+
+ຄຳແນະນຳ:
+1. ✅ ເນັ້ນຈຸດເດັ່ນ ແລະ ປະໂຫຍດຂອງສິນຄ້າ
+2. ✅ ໃສ່ລາຄາ ແລະ ໂປໂມຊັ່ນ (ຖ້າມີ)
+3. ✅ ບອກວິທີການສັ່ງຊື້ ຫຼື ຕິດຕໍ່
+4. ✅ ສ້າງຄວາມຮູ້ສຶກຢາກຊື້
+5. ✅ ໃຊ້ຄຳທີ່ດຶງດູດຄວາມສົນໃຈ
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 3-4 ອັນ ທີ່ກ່ຽວກັບສິນຄ້າ ແລະ ການຂາຍ
+- ໃສ່ hashtag ພາສາລາວ 3-5 ອັນ ກ່ຽວກັບສິນຄ້າ
+- ຂຽນໃຫ້ດຶງດູດ ແລະ ກະຕຸ້ນໃຫ້ຊື້
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+		ctx.BrandName,
+		ctx.Industry,
+		ctx.ProductName,
+		ctx.ProductPrice,
+		ctx.ProductDesc,
+		ctx.ProductCategory,
+		ctx.Theme,
+		strings.Join(ctx.Goals, ", "),
+	)
+
+	imagePrompt = fmt.Sprintf(`Professional product photography for e-commerce/sales in Laos.
+
+===== PRODUCT =====
+- Product: %s
+- Brand: %s
+- Price: %s
+
+===== SCENE =====
+- Hero product shot
+- Product is the main focus
+- Clean, professional backdrop
+- Props that enhance the product appeal
+
+===== STYLE =====
+- Commercial product photography
+- Eye-catching, sales-focused
+- Vibrant, attractive colors
+- Professional studio lighting
+- May include price badge or promo text
+
+===== TECHNICAL =====
+- High resolution (1080x1080)
+- Sharp focus on product
+- Professional lighting
+- E-commerce optimized`,
+		ctx.ProductName,
+		ctx.BrandName,
+		ctx.ProductPrice,
+	)
+
+	includeHost = false
+	imageStyle = "product photography"
+	background = "clean studio"
+	return
+}
+
+// ============================================================
+// PERSONA 3: CONTENT CREATOR (Influencer, Blogger)
+// Focus: Engagement, entertainment, trending, audience growth
+// ============================================================
+func (s *TemplateService) getContentCreatorPrompts(ctx *TemplateContext) (textPrompt, imagePrompt string, includeHost bool, imageStyle, background string) {
+	userIntro := ctx.UserIntro
+	if userIntro == "" {
+		userIntro = "ນັກສ້າງເນື້ອຫາ"
+	}
+
+	textPrompt = fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາໂຊຊຽວມີເດຍ (Content Creator) ສຳລັບຕະຫຼາດລາວ.
+
+===== ຂໍ້ມູນ Creator =====
+- ຊື່/ແບຣນ: %s
+- ແນະນຳຕົວເອງ: %s
+- ເປົ້າໝາຍ: ສ້າງ Followers ແລະ Engagement
+
+===== ຫົວຂໍ້ເນື້ອຫາ: %s =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວແບບ Content Creator ທີ່ດຶງດູດ.
+
+ຄຳແນະນຳ:
+1. ✅ ຂຽນແບບເປັນກັນເອງ ສະໜິດສະໜົມ
+2. ✅ ໃຊ້ພາສາທັນສະໄໝ ແລະ trending
+3. ✅ ຕັ້ງຄຳຖາມໃຫ້ຄົນ comment
+4. ✅ ສ້າງເນື້ອຫາທີ່ share ໄດ້ງ່າຍ
+5. ✅ ໃຊ້ humor ຫຼື ເລື່ອງທີ່ relatable
+6. ❌ ບໍ່ຂາຍສິນຄ້າໂດຍກົງ
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji ຫຼາຍ (4-6 ອັນ) ແບບ trendy
+- ໃສ່ hashtag trending 5-7 ອັນ
+- ຂຽນໃຫ້ມ່ວນ, ດຶງດູດ, ຢາກ engage
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+		ctx.BrandName,
+		userIntro,
+		ctx.Theme,
+	)
+
+	imagePrompt = fmt.Sprintf(`Creative content creator photography for social media in Laos.
+
+===== SUBJECT =====
+- Content creator / influencer style
+- Personality: Fun, engaging, relatable
+- Industry/Niche: %s
+
+===== SCENE =====
+- Lifestyle or creative setting
+- Dynamic, eye-catching composition
+- Trending aesthetic
+- May include creator in frame
+
+===== STYLE =====
+- Instagram/TikTok aesthetic
+- Vibrant, trendy colors
+- Creative angles
+- Good lighting (natural or ring light)
+- Background: lifestyle setting or aesthetic backdrop
+
+===== TECHNICAL =====
+- High resolution (1080x1080)
+- Social media optimized
+- Scroll-stopping visual
+
+DO NOT include: boring corporate style, product focus, sales messaging`,
+		ctx.Industry,
+	)
+
+	includeHost = true
+	imageStyle = "lifestyle photography"
+	background = "aesthetic lifestyle"
+	return
+}
+
+// ============================================================
+// PERSONA 4: LOCAL BUSINESS (Restaurant, Cafe, Salon)
+// Focus: Local community, location, special offers
+// ============================================================
+func (s *TemplateService) getLocalBusinessPrompts(ctx *TemplateContext) (textPrompt, imagePrompt string, includeHost bool, imageStyle, background string) {
+	textPrompt = fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາສຳລັບທຸລະກິດທ້ອງຖິ່ນໃນລາວ.
+
+===== ຂໍ້ມູນທຸລະກິດ =====
+- ຊື່ທຸລະກິດ: %s
+- ປະເພດ: %s
+
+===== ສິນຄ້າ/ບໍລິການ =====
+- ຊື່: %s
+- ລາຄາ: %s
+- ລາຍລະອຽດ: %s
+
+===== ຫົວຂໍ້ເນື້ອຫາ: %s =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວສຳລັບທຸລະກິດທ້ອງຖິ່ນ.
+
+ຄຳແນະນຳ:
+1. ✅ ເນັ້ນຄວາມເປັນທ້ອງຖິ່ນ ແລະ ຊຸມຊົນ
+2. ✅ ບອກທີ່ຢູ່ ຫຼື ເວລາເປີດປິດ (ຖ້າກ່ຽວຂ້ອງ)
+3. ✅ ໂປໂມທເມນູ ຫຼື ບໍລິການພິເສດ
+4. ✅ ສ້າງຄວາມຮູ້ສຶກອົບອຸ່ນ ເປັນກັນເອງ
+5. ✅ ເຊີນຊວນໃຫ້ມາຢ້ຽມຢາມ
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 3-4 ອັນ ທີ່ກ່ຽວກັບທຸລະກິດ
+- ໃສ່ hashtag ພາສາລາວ 3-5 ອັນ + #ລາວ #ວຽງຈັນ
+- ຂຽນແບບເປັນກັນເອງ ອົບອຸ່ນ
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+		ctx.BrandName,
+		ctx.Industry,
+		ctx.ProductName,
+		ctx.ProductPrice,
+		ctx.ProductDesc,
+		ctx.Theme,
+	)
+
+	imagePrompt = fmt.Sprintf(`Local business photography for social media in Laos.
+
+===== BUSINESS =====
+- Business: %s
+- Type: %s
+- Product/Service: %s
+
+===== SCENE =====
+- Warm, inviting atmosphere
+- Show the actual business/location
+- Local Lao aesthetic
+- May include staff or customers
+
+===== STYLE =====
+- Authentic, not overly polished
+- Warm, welcoming colors
+- Natural lighting preferred
+- Background: actual business interior/exterior
+
+===== TECHNICAL =====
+- High resolution (1080x1080)
+- Social media optimized
+- Shows the experience, not just products
+
+Emphasize: Local charm, community feel, welcoming atmosphere`,
+		ctx.BrandName,
+		ctx.Industry,
+		ctx.ProductName,
+	)
+
+	includeHost = false
+	imageStyle = "local business photography"
+	background = "business interior"
+	return
+}
+
+// getLaoExpressionsForPersona returns appropriate Lao expressions based on persona
+func (s *TemplateService) getLaoExpressionsForPersona(personaID string) []string {
+	switch personaID {
+	case "personal_brand":
+		return []string{
+			"ແບ່ງປັນປະສົບການ", "ບົດຮຽນທີ່ໄດ້", "ຄຳແນະນຳ", "ຄວາມສຳເລັດ",
+		}
+	case "content_creator":
+		return []string{
+			"ມ່ວນບໍ່", "ແຊຣ໌ໃຫ້ໝູ່", "ຕິດຕາມນຳ", "ຄອມເມັ້ນມາເດີ",
+		}
+	case "local_business":
+		return []string{
+			"ຍິນດີຕ້ອນຮັບ", "ມາຢ້ຽມຢາມ", "ລໍຖ້າຢູ່ເດີ", "ພິເສດມື້ນີ້",
+		}
+	case "product_sales":
+		return []string{
+			"ງາມຫຼາຍ", "ຄຸນນະພາບດີ", "ລາຄາພິເສດ", "ຂາຍດີ", "ສັ່ງເລີຍ",
+		}
+	default:
+		return []string{
+			"ງາມຫຼາຍ", "ຄຸນນະພາບດີ", "ລາຄາພິເສດ", "ຂາຍດີ",
+		}
 	}
 }
 

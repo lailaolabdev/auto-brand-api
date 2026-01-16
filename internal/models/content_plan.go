@@ -24,6 +24,13 @@ type ContentPlan struct {
 	EndDate        time.Time      `json:"end_date"`
 	ContentMix     datatypes.JSON `gorm:"type:jsonb" json:"content_mix,omitempty"` // {"product_highlights": 12, "tips": 8}
 	
+	// Discovery Flow Context (for persona-aware AI prompts)
+	PersonaID        string `json:"persona_id,omitempty"`         // personal_brand, product_sales, content_creator, local_business
+	UserIntro        string `json:"user_intro,omitempty"`         // User's self-description
+	SuccessGoalID    string `json:"success_goal_id,omitempty"`    // brand_awareness, drive_sales, build_authority, business_growth
+	ComfortLevelID   string `json:"comfort_level_id,omitempty"`   // love_camera, sometimes, behind_scenes
+	VisualStyleID    string `json:"visual_style_id,omitempty"`    // clean_professional, bold_colorful, etc.
+	
 	// Selected products for content generation
 	SelectedProductIDs datatypes.JSON `gorm:"type:jsonb" json:"selected_product_ids,omitempty"` // Array of product UUIDs to feature
 	CreatedAt      time.Time      `json:"created_at"`

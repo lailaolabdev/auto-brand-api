@@ -1539,6 +1539,37 @@ func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
 		})
 	}
 
+	// ========================================================================
+	// FETCH PERSONA CONTEXT FROM CONTENT PLAN & HOST IMAGE
+	// This ensures regeneration uses the same persona-aware prompts as first generation
+	// ========================================================================
+	personaID := ""
+	userIntro := ""
+	hostName := ""
+	hostImageURL := ""
+	
+	if post.ContentPlanID != nil {
+		var contentPlan models.ContentPlan
+		if err := db.First(&contentPlan, post.ContentPlanID).Error; err == nil {
+			personaID = contentPlan.PersonaID
+			userIntro = contentPlan.UserIntro
+			log.Printf("🎭 [POST_CHAT] Persona context loaded: persona=%s", personaID)
+		} else {
+			log.Printf("⚠️ [POST_CHAT] Could not load content plan for persona context: %v", err)
+		}
+	}
+	
+	// Fetch host image from brand (for personal branding / content creator personas)
+	if personaID == "personal_brand" || personaID == "content_creator" {
+		var hostImage models.HostImage
+		if err := db.Where("brand_id = ? AND is_active = true", post.BrandID).
+			Order("is_default DESC").First(&hostImage).Error; err == nil {
+			hostName = hostImage.Name
+			hostImageURL = hostImage.ImageURL
+			log.Printf("👤 [POST_CHAT] Host image loaded: %s", hostName)
+		}
+	}
+
 	// Save user message to conversation history
 	userConv := models.PostConversation{
 		PostID:  postUUID,
@@ -1562,7 +1593,7 @@ func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
 	var aiResponse string
 	processingMs := 0
 
-	// Regenerate text if requested
+	// Regenerate text if requested - NOW PERSONA-AWARE!
 	if changeIntent.ChangeText && h.aiService != nil {
 		regeneratedCaption, err := h.aiService.RegenerateCaption(ctx, &services.RegenerateCaptionRequest{
 			Brand:           &post.Brand,
@@ -1570,6 +1601,10 @@ func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
 			Feedback:        req.Message,
 			Theme:           post.Theme,
 			Platform:        post.PlatformTarget,
+			// Persona context for persona-aware regeneration
+			PersonaID: personaID,
+			UserIntro: userIntro,
+			HostName:  hostName,
 		})
 		if err != nil {
 			log.Printf("⚠️ [POST_CHAT] Text regeneration failed: %v", err)
@@ -1580,11 +1615,11 @@ func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
 		}
 	}
 
-	// Regenerate image if requested
+	// Regenerate image if requested - NOW PERSONA-AWARE!
 	if changeIntent.ChangeImage && h.geminiImageService != nil {
-		log.Printf("🎨 [POST_CHAT] Regenerating image with request: %s", req.Message)
+		log.Printf("🎨 [POST_CHAT] Regenerating image with request: %s (persona: %s)", req.Message, personaID)
 		
-		// Fetch product info for better image generation
+		// Fetch product info for better image generation (only relevant for product_sales/local_business)
 		productName := ""
 		productPrice := ""
 		productImageURL := ""
@@ -1601,31 +1636,52 @@ func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
 			}
 		}
 		
-		// Analyze caption and build professional image prompt
+		// Analyze caption and build PERSONA-AWARE image prompt
 		captionAnalysis := services.AnalyzeCaption(newCaption)
-		baseImagePrompt := services.BuildImagePromptFromCaption(
+		
+		// Use persona-aware image prompt instead of default product_sales
+		baseImagePrompt := services.BuildPersonaAwareImagePrompt(
 			newCaption,
 			productName,
 			productPrice,
 			productImageURL,
 			post.Brand.Name,
+			hostName,      // Host name for personal branding
+			hostImageURL,  // Host image URL for reference
 			captionAnalysis,
+			personaID,     // Persona context - CRITICAL for correct image style
 		)
 		
-		// Append user's specific request
+		// Append user's specific request with persona-aware styling instruction
+		var styleInstruction string
+		switch personaID {
+		case "personal_brand":
+			styleInstruction = "IMPORTANT: This is PERSONAL BRANDING - focus on the person, NOT products. Professional portrait style."
+		case "content_creator":
+			styleInstruction = "IMPORTANT: This is CONTENT CREATOR style - dynamic, engaging, lifestyle focused."
+		case "local_business":
+			styleInstruction = "IMPORTANT: This is LOCAL BUSINESS - warm, inviting, community-focused atmosphere."
+		default:
+			styleInstruction = "IMPORTANT: Follow the user's request while maintaining professional e-commerce styling."
+		}
+		
 		imagePrompt := fmt.Sprintf(`%s
 
 User's specific request: %s
 
-IMPORTANT: Follow the user's request while maintaining professional e-commerce styling.`,
-			baseImagePrompt, req.Message)
+%s`,
+			baseImagePrompt, req.Message, styleInstruction)
 
 		var referenceURLs []string
 		if previousImageURL != "" {
 			referenceURLs = append(referenceURLs, previousImageURL)
 		}
-		// Add product image as reference if available
-		if productImageURL != "" {
+		// Add host image as reference for personal branding
+		if hostImageURL != "" && (personaID == "personal_brand" || personaID == "content_creator") {
+			referenceURLs = append(referenceURLs, hostImageURL)
+		}
+		// Add product image as reference if available (for product_sales/local_business)
+		if productImageURL != "" && (personaID == "product_sales" || personaID == "local_business" || personaID == "") {
 			referenceURLs = append(referenceURLs, productImageURL)
 		}
 

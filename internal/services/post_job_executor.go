@@ -61,13 +61,44 @@ func (e *PostJobExecutor) ExecutePostGenerationJob(ctx context.Context, job *mod
 		return fmt.Errorf("post not found: %w", err)
 	}
 
+	// ========================================================================
+	// FETCH PERSONA CONTEXT FROM CONTENT PLAN & HOST IMAGE
+	// This ensures async regeneration uses the same persona-aware prompts
+	// ========================================================================
+	personaID := ""
+	userIntro := ""
+	hostName := ""
+	hostImageURL := ""
+	
+	if post.ContentPlanID != nil {
+		var contentPlan models.ContentPlan
+		if err := e.db.First(&contentPlan, post.ContentPlanID).Error; err == nil {
+			personaID = contentPlan.PersonaID
+			userIntro = contentPlan.UserIntro
+			log.Printf("🎭 [POST_JOB] Persona context loaded: persona=%s", personaID)
+		} else {
+			log.Printf("⚠️ [POST_JOB] Could not load content plan for persona context: %v", err)
+		}
+	}
+	
+	// Fetch host image from brand (for personal branding / content creator personas)
+	if personaID == "personal_brand" || personaID == "content_creator" {
+		var hostImage models.HostImage
+		if err := e.db.Where("brand_id = ? AND is_active = true", post.BrandID).
+			Order("is_default DESC").First(&hostImage).Error; err == nil {
+			hostName = hostImage.Name
+			hostImageURL = hostImage.ImageURL
+			log.Printf("👤 [POST_JOB] Host image loaded: %s", hostName)
+		}
+	}
+
 	// Store previous content for history
 	previousCaption := post.Caption
 	previousImageURL := post.ImageURL
 	newCaption := post.Caption
 	newImageURL := post.ImageURL
 
-	// Step 1: Generate caption (if requested)
+	// Step 1: Generate caption (if requested) - NOW PERSONA-AWARE!
 	if input.RegenerateText {
 		e.jobService.UpdateProgress(ctx, job.ID, 10, 1, "ກຳລັງສ້າງຂໍ້ຄວາມ... (Generating caption...)")
 		
@@ -78,6 +109,10 @@ func (e *PostJobExecutor) ExecutePostGenerationJob(ctx context.Context, job *mod
 				Feedback:        input.Feedback,
 				Theme:           post.Theme,
 				Platform:        post.PlatformTarget,
+				// Persona context for persona-aware regeneration
+				PersonaID: personaID,
+				UserIntro: userIntro,
+				HostName:  hostName,
 			})
 			if err != nil {
 				log.Printf("⚠️ [POST_JOB] Caption generation failed: %v", err)
@@ -94,12 +129,12 @@ func (e *PostJobExecutor) ExecutePostGenerationJob(ctx context.Context, job *mod
 		e.jobService.UpdateProgress(ctx, job.ID, 25, 1, "ຂ້າມການສ້າງຂໍ້ຄວາມ (Skipping caption)")
 	}
 
-	// Step 2: Generate image (if requested)
+	// Step 2: Generate image (if requested) - NOW PERSONA-AWARE!
 	if input.RegenerateImage {
 		e.jobService.UpdateProgress(ctx, job.ID, 30, 2, "ກຳລັງສ້າງຮູບພາບ... (Generating image...)")
 		
 		if e.geminiImageService != nil {
-			// Fetch product info for better image generation
+			// Fetch product info for better image generation (only relevant for product_sales/local_business)
 			productName := ""
 			productPrice := ""
 			productImageURL := ""
@@ -116,29 +151,50 @@ func (e *PostJobExecutor) ExecutePostGenerationJob(ctx context.Context, job *mod
 				}
 			}
 
-			// Build image prompt
+			// Build PERSONA-AWARE image prompt
 			captionAnalysis := AnalyzeCaption(newCaption)
-			baseImagePrompt := BuildImagePromptFromCaption(
+			baseImagePrompt := BuildPersonaAwareImagePrompt(
 				newCaption,
 				productName,
 				productPrice,
 				productImageURL,
 				post.Brand.Name,
+				hostName,      // Host name for personal branding
+				hostImageURL,  // Host image URL for reference
 				captionAnalysis,
+				personaID,     // Persona context - CRITICAL for correct image style
 			)
+
+			// Persona-aware styling instruction
+			var styleInstruction string
+			switch personaID {
+			case "personal_brand":
+				styleInstruction = "IMPORTANT: This is PERSONAL BRANDING - focus on the person, NOT products. Professional portrait style."
+			case "content_creator":
+				styleInstruction = "IMPORTANT: This is CONTENT CREATOR style - dynamic, engaging, lifestyle focused."
+			case "local_business":
+				styleInstruction = "IMPORTANT: This is LOCAL BUSINESS - warm, inviting, community-focused atmosphere."
+			default:
+				styleInstruction = "IMPORTANT: Follow the user's request while maintaining professional e-commerce styling."
+			}
 
 			imagePrompt := fmt.Sprintf(`%s
 
 User's specific request: %s
 
-IMPORTANT: Follow the user's request while maintaining professional e-commerce styling.`,
-				baseImagePrompt, input.Feedback)
+%s`,
+				baseImagePrompt, input.Feedback, styleInstruction)
 
 			var referenceURLs []string
 			if previousImageURL != "" {
 				referenceURLs = append(referenceURLs, previousImageURL)
 			}
-			if productImageURL != "" {
+			// Add host image as reference for personal branding
+			if hostImageURL != "" && (personaID == "personal_brand" || personaID == "content_creator") {
+				referenceURLs = append(referenceURLs, hostImageURL)
+			}
+			// Add product image as reference if available (for product_sales/local_business)
+			if productImageURL != "" && (personaID == "product_sales" || personaID == "local_business" || personaID == "") {
 				referenceURLs = append(referenceURLs, productImageURL)
 			}
 

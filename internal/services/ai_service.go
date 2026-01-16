@@ -540,6 +540,10 @@ type RegenerateCaptionRequest struct {
 	Feedback        string
 	Theme           string
 	Platform        string
+	// Persona context for persona-aware regeneration
+	PersonaID string // "personal_brand", "product_sales", "content_creator", "local_business"
+	UserIntro string // User's self-introduction from discovery flow
+	HostName  string // Host/presenter name for personal branding
 }
 
 // RegenerateCaption regenerates a caption based on user feedback
@@ -587,39 +591,64 @@ func (s *AIService) RegenerateCaption(ctx context.Context, req *RegenerateCaptio
 }
 
 // buildRegenerationPrompt builds the prompt for caption regeneration
-// UPDATED: Now includes professional 4-5 line format with hashtags for Lao market
+// UPDATED: Now persona-aware - different prompts for personal_brand vs product_sales
 func (s *AIService) buildRegenerationPrompt(req *RegenerateCaptionRequest) string {
+	// Route to persona-specific prompt builder
+	switch req.PersonaID {
+	case "personal_brand":
+		return s.buildPersonalBrandRegenerationPrompt(req)
+	case "content_creator":
+		return s.buildContentCreatorRegenerationPrompt(req)
+	case "local_business":
+		return s.buildLocalBusinessRegenerationPrompt(req)
+	case "product_sales":
+		return s.buildProductSalesRegenerationPrompt(req)
+	default:
+		// Legacy fallback - use product sales for backwards compatibility
+		return s.buildProductSalesRegenerationPrompt(req)
+	}
+}
+
+// buildPersonalBrandRegenerationPrompt builds prompt for personal branding content
+// Focus: Thought leadership, expertise sharing, NO sales, NO prices
+func (s *AIService) buildPersonalBrandRegenerationPrompt(req *RegenerateCaptionRequest) string {
 	brandContext := ""
 	if req.Brand != nil {
 		brandContext = fmt.Sprintf(`
-Brand Information:
-- Name: %s
-- Industry: %s
-- Tone of Voice: %s
-`, req.Brand.Name, req.Brand.Industry, req.Brand.Tone)
+===== ຂໍ້ມູນບຸກຄົນ =====
+- ຊື່/ແບຣນ: %s
+- ອຸດສາຫະກຳ: %s
+- ແນະນຳຕົວເອງ: %s
+- ເປົ້າໝາຍ: ສ້າງ Personal Brand ໃຫ້ເປັນທີ່ຮູ້ຈັກ
+`, req.Brand.Name, req.Brand.Industry, req.UserIntro)
 	}
 
-	// Professional Lao format template
+	hostInfo := ""
+	if req.HostName != "" {
+		hostInfo = fmt.Sprintf("- ຊື່ Host/Presenter: %s\n", req.HostName)
+	}
+
 	formatTemplate := `
-REQUIRED OUTPUT FORMAT (Professional Lao E-commerce Style):
+===== ຮູບແບບ Personal Branding (ບໍ່ແມ່ນຂາຍເຄື່ອງ!) =====
 
-ແຖວ 1: ✨ [ຊື່ສິນຄ້າ/ແບຣນ] ✨ (ພ້ອມ emoji ດຶງດູດ)
-ແຖວ 2-3: ອະທິບາຍຜົນປະໂຫຍດ/ຄຸນສົມບັດຫຼັກ 2-3 ຂໍ້
-ແຖວ 4: 💰 ລາຄາ: [ລາຄາ] ກີບ (ຖ້າມີໂປຣໂມຊັ່ນໃຫ້ບອກ)
-ແຖວ 5: 📦 Call-to-action (ສັ່ງຊື້ດຽວນີ້, inbox ມາເລີຍ, ສົ່ງຟຣີ!)
-ແຖວ 6-7: 6-8 hashtag ພາສາລາວທີ່ກ່ຽວຂ້ອງ
+ແຖວ 1: ✨ [ຫົວຂໍ້ທີ່ດຶງດູດ] ✨ (ເລົ່າເລື່ອງ, ຖາມຄຳຖາມ, ແບ່ງປັນຄວາມຮູ້)
+ແຖວ 2-4: ເນື້ອຫາຫຼັກ - ແບ່ງປັນປະສົບການ, ຄວາມຮູ້, ບົດຮຽນ, ຄຳແນະນຳ
+ແຖວ 5: Call-to-action ແບບ personal (ຄິດແນວໃດ? ເຄີຍມີປະສົບການແບບນີ້ບໍ່? ແຊຣ໌ຄວາມຄິດເຫັນ!)
+ແຖວ 6-7: 5-7 hashtag ກ່ຽວກັບ personal brand, expertise, industry
 
-ກົດລະບຽບສຳຄັນ:
-- ຂຽນ 4-5 ແຖວເນື້ອຫາ + hashtag (ບໍ່ແມ່ນແຖວດຽວສັ້ນໆ!)
-- ໃສ່ emoji 4-6 ອັນ ກະຈາຍໃນເນື້ອຫາ (✨💄💕🔥📦💰)
-- ໃສ່ hashtag ລາວ 6-8 ອັນ (#ສິນຄ້າລາວ #ຂອງແທ້ #ສົ່ງຟຣີ)
-- ຂຽນແບບຄົນລາວຂາຍເຄື່ອງໃນ Facebook ແທ້ໆ
-- ຕ້ອງມີ call-to-action ສະເໝີ
-- ຫ້າມຂຽນສັ້ນເກີນໄປ!`
+ສຳຄັນຫຼາຍ:
+✅ ເນັ້ນຄວາມຊ່ຽວຊານ ແລະ ປະສົບການ
+✅ ເລົ່າເລື່ອງສ່ວນຕົວ, ບົດຮຽນທີ່ໄດ້ຮຽນຮູ້
+✅ ສ້າງຄວາມໄວ້ວາງໃຈ ແລະ ຄວາມໜ້າເຊື່ອຖື
+✅ ກະຕຸ້ນໃຫ້ຄົນຄອມເມັ້ນ, ແຊຣ໌ຄວາມຄິດເຫັນ
+❌ ບໍ່ຂາຍສິນຄ້າ, ບໍ່ໃສ່ລາຄາ
+❌ ບໍ່ເວົ້າກ່ຽວກັບໂປໂມຊັ່ນ, ສ່ວນຫຼຸດ
+❌ ບໍ່ມີ call-to-action ແບບຂາຍເຄື່ອງ`
 
-	prompt := fmt.Sprintf(`ທ່ານເປັນນັກການຕະຫຼາດໂຊຊຽວມີເດຍມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+	prompt := fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາ Personal Branding ມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+ນີ້ແມ່ນ PERSONAL BRANDING ບໍ່ແມ່ນຂາຍສິນຄ້າ!
 
-%s
+%s%s
 
 ຫົວຂໍ້ເນື້ອຫາ: %s
 Platform: %s
@@ -632,13 +661,175 @@ Platform: %s
 
 %s
 
-ໂດຍອີງໃສ່ຄຳຕິຊົມຂອງຜູ້ໃຊ້, ສ້າງຄຳບັນຍາຍໃໝ່ທີ່ດີຂຶ້ນ:
-- ຕອບສະໜອງຕາມຄຳຕິຊົມຂອງຜູ້ໃຊ້ໂດຍສະເພາະ
-- ຮັກສາຫົວຂໍ້ ແລະ ຂໍ້ຄວາມຫຼັກຄືເກົ່າ
-- ໃຊ້ນ້ຳສຽງຂອງແບຣນ
-- ຕ້ອງເປັນ 4-5 ແຖວ + hashtag (ບໍ່ແມ່ນແຖວດຽວ!)
+ໂດຍອີງໃສ່ຄຳຕິຊົມຂອງຜູ້ໃຊ້, ສ້າງຄຳບັນຍາຍໃໝ່:
+- ຕອບສະໜອງຕາມຄຳຕິຊົມຂອງຜູ້ໃຊ້
+- ຮັກສາແນວຄິດ personal branding (ບໍ່ແມ່ນຂາຍເຄື່ອງ)
+- ໃຊ້ນ້ຳສຽງມືອາຊີບແຕ່ເປັນກັນເອງ
 
 ສຳຄັນ: ສົ່ງຄືນພຽງຄຳບັນຍາຍໃໝ່ເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.
+`, brandContext, hostInfo, req.Theme, req.Platform, req.OriginalCaption, req.Feedback, formatTemplate)
+
+	return prompt
+}
+
+// buildContentCreatorRegenerationPrompt builds prompt for content creators
+// Focus: Engagement, entertainment, audience growth, NO direct sales
+func (s *AIService) buildContentCreatorRegenerationPrompt(req *RegenerateCaptionRequest) string {
+	brandContext := ""
+	if req.Brand != nil {
+		brandContext = fmt.Sprintf(`
+===== ຂໍ້ມູນ Creator =====
+- ຊື່/ແບຣນ: %s
+- Niche: %s
+- ແນະນຳຕົວເອງ: %s
+- ເປົ້າໝາຍ: ສ້າງ Content ແລະ ຂະຫຍາຍຖານຜູ້ຕິດຕາມ
+`, req.Brand.Name, req.Brand.Industry, req.UserIntro)
+	}
+
+	formatTemplate := `
+===== ຮູບແບບ Content Creator =====
+
+ແຖວ 1: 🎬 [ຫົວຂໍ້ດຶງດູດ/hook] 🎬
+ແຖວ 2-4: ເນື້ອຫາຫຼັກ - ບັນເທີງ, ໃຫ້ຄວາມຮູ້, ເລົ່າເລື່ອງ
+ແຖວ 5: CTA ແບບ engagement (ກົດໄລຄ໌ຖ້າເຫັນດີ! ບອກໃນຄອມເມັ້ນ! Tag ໝູ່ທີ່ຕ້ອງເຫັນ!)
+ແຖວ 6-7: 5-8 hashtag trending + niche-specific
+
+ສຳຄັນ:
+✅ ສ້າງ hook ທີ່ດຶງດູດໃນແຖວທຳອິດ
+✅ ເນື້ອຫາບັນເທີງ, ໜ້າສົນໃຈ, ຢາກແຊຣ໌
+✅ ກະຕຸ້ນ engagement (like, comment, share)
+✅ ໃຊ້ emoji ຫຼາຍ, ສ້າງສັນ
+❌ ບໍ່ຂາຍສິນຄ້າໂດຍກົງ
+❌ ບໍ່ເນັ້ນໂປໂມຊັ່ນ`
+
+	prompt := fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາ Content Creator ມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+%s
+
+ຫົວຂໍ້ເນື້ອຫາ: %s
+Platform: %s
+
+ຄຳບັນຍາຍເກົ່າ:
+"%s"
+
+ຄຳຕິຊົມຈາກຜູ້ໃຊ້:
+"%s"
+
+%s
+
+ສ້າງຄຳບັນຍາຍໃໝ່ຕາມຄຳຕິຊົມ:
+- ຮັກສາ vibe ຂອງ content creator
+- ເນັ້ນ engagement ບໍ່ແມ່ນຂາຍເຄື່ອງ
+
+ສຳຄັນ: ສົ່ງຄືນພຽງຄຳບັນຍາຍໃໝ່ເທົ່ານັ້ນ.
+`, brandContext, req.Theme, req.Platform, req.OriginalCaption, req.Feedback, formatTemplate)
+
+	return prompt
+}
+
+// buildLocalBusinessRegenerationPrompt builds prompt for local businesses
+// Focus: Community, local charm, visit us, with some promotion
+func (s *AIService) buildLocalBusinessRegenerationPrompt(req *RegenerateCaptionRequest) string {
+	brandContext := ""
+	if req.Brand != nil {
+		brandContext = fmt.Sprintf(`
+===== ຂໍ້ມູນທຸລະກິດທ້ອງຖິ່ນ =====
+- ຊື່ທຸລະກິດ: %s
+- ອຸດສາຫະກຳ: %s
+- ແນະນຳທຸລະກິດ: %s
+- ເປົ້າໝາຍ: ດຶງດູດລູກຄ້າໃນທ້ອງຖິ່ນ
+`, req.Brand.Name, req.Brand.Industry, req.UserIntro)
+	}
+
+	formatTemplate := `
+===== ຮູບແບບ Local Business =====
+
+ແຖວ 1: 🏪 [ຊື່ຮ້ານ/ຫົວຂໍ້ດຶງດູດ] 🏪
+ແຖວ 2-3: ອະທິບາຍບັນຍາກາດ, ບໍລິການ, ຈຸດເດັ່ນ
+ແຖວ 4: ໂປໂມຊັ່ນພິເສດ ຫຼື ລາຄາ (ຖ້າມີ)
+ແຖວ 5: CTA (ມາແວ່ໄດ້ເລີຍ! ເປີດທຸກມື້! ຈອງໂຕະໄດ້ທີ່...)
+ແຖວ 6-7: 5-7 hashtag ທ້ອງຖິ່ນ + ຊື່ເມືອງ
+
+ສຳຄັນ:
+✅ ເນັ້ນຄວາມເປັນທ້ອງຖິ່ນ ແລະ ຊຸມຊົນ
+✅ ສະແດງບັນຍາກາດອົບອຸ່ນ, ເຊື້ອເຊີນ
+✅ ກະຕຸ້ນໃຫ້ມາຢ້ຽມຢາມ
+✅ ໃສ່ hashtag ຊື່ເມືອງ/ແຂວງ`
+
+	prompt := fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາ Local Business ມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+%s
+
+ຫົວຂໍ້ເນື້ອຫາ: %s
+Platform: %s
+
+ຄຳບັນຍາຍເກົ່າ:
+"%s"
+
+ຄຳຕິຊົມຈາກຜູ້ໃຊ້:
+"%s"
+
+%s
+
+ສ້າງຄຳບັນຍາຍໃໝ່ຕາມຄຳຕິຊົມ:
+- ຮັກສາຄວາມເປັນທຸລະກິດທ້ອງຖິ່ນ
+- ເນັ້ນຄວາມອົບອຸ່ນ, ເຊື້ອເຊີນ
+
+ສຳຄັນ: ສົ່ງຄືນພຽງຄຳບັນຍາຍໃໝ່ເທົ່ານັ້ນ.
+`, brandContext, req.Theme, req.Platform, req.OriginalCaption, req.Feedback, formatTemplate)
+
+	return prompt
+}
+
+// buildProductSalesRegenerationPrompt builds prompt for product sales/e-commerce
+// Focus: Sales, prices, promotions, CTAs to buy
+func (s *AIService) buildProductSalesRegenerationPrompt(req *RegenerateCaptionRequest) string {
+	brandContext := ""
+	if req.Brand != nil {
+		brandContext = fmt.Sprintf(`
+===== ຂໍ້ມູນແບຣນ =====
+- ຊື່ແບຣນ: %s
+- ອຸດສາຫະກຳ: %s
+- Tone: %s
+`, req.Brand.Name, req.Brand.Industry, req.Brand.Tone)
+	}
+
+	formatTemplate := `
+===== ຮູບແບບຂາຍສິນຄ້າ (E-commerce Style) =====
+
+ແຖວ 1: ✨ [ຊື່ສິນຄ້າ/ແບຣນ] ✨ (ພ້ອມ emoji ດຶງດູດ)
+ແຖວ 2-3: ອະທິບາຍຜົນປະໂຫຍດ/ຄຸນສົມບັດຫຼັກ 2-3 ຂໍ້
+ແຖວ 4: 💰 ລາຄາ: [ລາຄາ] ກີບ (ຖ້າມີໂປຣໂມຊັ່ນໃຫ້ບອກ)
+ແຖວ 5: 📦 Call-to-action (ສັ່ງຊື້ດຽວນີ້, inbox ມາເລີຍ, ສົ່ງຟຣີ!)
+ແຖວ 6-7: 6-8 hashtag ພາສາລາວທີ່ກ່ຽວຂ້ອງ
+
+ສຳຄັນ:
+✅ ເນັ້ນຈຸດເດັ່ນ ແລະ ປະໂຫຍດຂອງສິນຄ້າ
+✅ ໃສ່ລາຄາ ແລະ ໂປໂມຊັ່ນ
+✅ ມີ call-to-action ທີ່ຊັດເຈນ
+✅ ໃຊ້ emoji 4-6 ອັນ
+✅ ຂຽນແບບຄົນລາວຂາຍເຄື່ອງໃນ Facebook`
+
+	prompt := fmt.Sprintf(`ທ່ານເປັນນັກການຕະຫຼາດຂາຍສິນຄ້າມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+%s
+
+ຫົວຂໍ້ເນື້ອຫາ: %s
+Platform: %s
+
+ຄຳບັນຍາຍເກົ່າ:
+"%s"
+
+ຄຳຕິຊົມຈາກຜູ້ໃຊ້:
+"%s"
+
+%s
+
+ສ້າງຄຳບັນຍາຍໃໝ່ຕາມຄຳຕິຊົມ:
+- ຮັກສາຫົວຂໍ້ ແລະ ຂໍ້ຄວາມຫຼັກ
+- ຕ້ອງເປັນ 4-5 ແຖວ + hashtag
+
+ສຳຄັນ: ສົ່ງຄືນພຽງຄຳບັນຍາຍໃໝ່ເທົ່ານັ້ນ.
 `, brandContext, req.Theme, req.Platform, req.OriginalCaption, req.Feedback, formatTemplate)
 
 	return prompt

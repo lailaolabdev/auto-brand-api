@@ -25,11 +25,11 @@ type ContentPlan struct {
 	ContentMix     datatypes.JSON `gorm:"type:jsonb" json:"content_mix,omitempty"` // {"product_highlights": 12, "tips": 8}
 	
 	// Discovery Flow Context (for persona-aware AI prompts)
-	PersonaID        string `json:"persona_id,omitempty"`         // personal_brand, product_sales, content_creator, local_business
-	UserIntro        string `json:"user_intro,omitempty"`         // User's self-description
-	SuccessGoalID    string `json:"success_goal_id,omitempty"`    // brand_awareness, drive_sales, build_authority, business_growth
-	ComfortLevelID   string `json:"comfort_level_id,omitempty"`   // love_camera, sometimes, behind_scenes
-	VisualStyleID    string `json:"visual_style_id,omitempty"`    // clean_professional, bold_colorful, etc.
+	PersonaID        string `gorm:"column:persona_id" json:"persona_id,omitempty"`               // personal_brand, product_sales, content_creator, local_business
+	UserIntro        string `gorm:"column:user_intro;type:text" json:"user_intro,omitempty"`     // User's self-description
+	SuccessGoalID    string `gorm:"column:success_goal_id" json:"success_goal_id,omitempty"`     // brand_awareness, drive_sales, build_authority, business_growth
+	ComfortLevelID   string `gorm:"column:comfort_level_id" json:"comfort_level_id,omitempty"`   // love_camera, sometimes, behind_scenes
+	VisualStyleID    string `gorm:"column:visual_style_id" json:"visual_style_id,omitempty"`     // clean_professional, bold_colorful, etc.
 	
 	// Selected products for content generation
 	SelectedProductIDs datatypes.JSON `gorm:"type:jsonb" json:"selected_product_ids,omitempty"` // Array of product UUIDs to feature

@@ -132,6 +132,10 @@ func (w *ContentPlanWorker) processJob(ctx context.Context, job *services.Conten
 		w.queueService.MarkComplete(ctx, job)
 		return
 	}
+	
+	// DEBUG: Log the loaded plan's persona info
+	log.Printf("📋 [CONTENT_PLAN_WORKER] Plan loaded - PersonaID: '%s', UserIntro: '%s', SuccessGoalID: '%s'",
+		plan.PersonaID, truncateString(plan.UserIntro, 50), plan.SuccessGoalID)
 
 	// Update status to generating
 	w.updatePlanStatus(&plan, "generating", "Starting content generation...", 0, startTime)
@@ -373,17 +377,27 @@ func (w *ContentPlanWorker) generateSinglePost(ctx context.Context, brand *model
 	category := w.templateService.DetectCategoryFromProducts(products, brand.Industry)
 	log.Printf("📂 [CONTENT_PLAN_WORKER] Detected category: %s", category)
 
-	// Get the appropriate template
-	template, err := w.templateService.GetTemplate(ctx, category, "facebook", models.PostTypeProductShowcase, models.LanguageLao)
+	// Build template context (now includes persona context) - BEFORE template lookup
+	templateCtx := w.buildTemplateContext(brand, plan, products, theme, goals)
+	log.Printf("🔍 [DEBUG] TemplateContext.PersonaID = '%s'", templateCtx.PersonaID)
+
+	// Get the appropriate template WITH PERSONA (world-standard persona-first lookup)
+	// This ensures personal_brand users get thought leadership prompts, NOT product sales prompts
+	template, err := w.templateService.GetTemplateWithPersona(
+		ctx, 
+		category, 
+		"facebook", 
+		models.PostTypeProductShowcase, 
+		models.LanguageLao,
+		plan.PersonaID, // CRITICAL: Pass persona for persona-aware template selection
+	)
 	if err != nil {
 		log.Printf("⚠️ [CONTENT_PLAN_WORKER] Template lookup error: %v, using persona-aware defaults", err)
 	}
 
-	// Build template context (now includes persona context)
-	templateCtx := w.buildTemplateContext(brand, plan, products, theme, goals)
-
 	// Fill the template (for text generation prompt)
 	filledTemplate := w.templateService.FillTemplate(template, templateCtx)
+	log.Printf("📝 [DEBUG] Text prompt (first 200 chars): %s", truncateString(filledTemplate.TextPrompt, 200))
 
 	// ============================================================
 	// PARTIAL SUCCESS TRACKING (Industry Standard - Production Ready)
@@ -463,17 +477,30 @@ func (w *ContentPlanWorker) generateSinglePost(ctx context.Context, brand *model
 		}
 	}
 
-	// Build dynamic image prompt based on caption analysis (now includes price!)
-	dynamicImagePrompt := services.BuildImagePromptFromCaption(
+	// Build dynamic image prompt based on caption analysis
+	// NOW PERSONA-AWARE: Different image styles for different personas
+	personaID := ""
+	if plan.PersonaID != "" {
+		personaID = plan.PersonaID
+	}
+	
+	// Get host info for personal brand and content creator
+	hostName := templateCtx.HostName
+	hostImageURL := templateCtx.HostImageURL
+	
+	dynamicImagePrompt := services.BuildPersonaAwareImagePrompt(
 		caption,
 		productName,
 		productPrice,
 		productImageURL,
 		brand.Name,
+		hostName,
+		hostImageURL,
 		captionAnalysis,
+		personaID,
 	)
-	log.Printf("🎨 [STEP 3] Dynamic image prompt built from caption context")
-	log.Printf("🎨 [STEP 3] Image prompt: %s", truncateString(dynamicImagePrompt, 150))
+	log.Printf("🎨 [STEP 3] Persona-aware image prompt built (persona: %s)", personaID)
+	log.Printf("🎨 [STEP 3] Image prompt: %s", truncateString(dynamicImagePrompt, 200))
 
 	// Wait before image generation to respect API rate limits
 	log.Printf("⏳ [RATE_LIMIT] Waiting 4 seconds before image generation...")

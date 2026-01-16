@@ -405,6 +405,11 @@ func Migrate() error {
 		log.Printf("⚠️ Warning: Could not seed plan discovery options: %v", err)
 	}
 
+	// Seed persona-specific prompt templates if empty
+	if err := seedPersonaPromptTemplates(); err != nil {
+		log.Printf("⚠️ Warning: Could not seed persona prompt templates: %v", err)
+	}
+
 	return nil
 }
 
@@ -491,6 +496,283 @@ func seedPlanDiscoveryOptions() error {
 	}
 
 	log.Println("✅ Plan discovery seed data ready")
+	return nil
+}
+
+// seedPersonaPromptTemplates seeds persona-specific prompt templates for AI content generation
+func seedPersonaPromptTemplates() error {
+	log.Println("🔄 Checking persona prompt templates seed data...")
+
+	// Check if persona templates already exist
+	var templateCount int64
+	DB.Model(&models.PromptTemplate{}).Where("persona_id IS NOT NULL AND persona_id != ''").Count(&templateCount)
+	if templateCount >= 4 {
+		log.Println("✅ Persona prompt templates already exist")
+		return nil
+	}
+
+	log.Println("📝 Seeding persona-specific prompt templates...")
+
+	templates := []models.PromptTemplate{
+		// PERSONA 1: PERSONAL BRAND (CEO, Founder, Expert)
+		{
+			Name:        "Personal Brand - Thought Leadership (Lao)",
+			Description: "Template for CEOs, founders, and experts sharing industry insights and personal journey",
+			Category:    models.CategoryGeneral,
+			Platform:    "facebook",
+			PostType:    "thought_leadership",
+			Language:    models.LanguageLao,
+			PersonaID:   models.PersonaPersonalBrand,
+			TextPromptTemplate: `ທ່ານເປັນນັກສ້າງເນື້ອຫາ Personal Branding ມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+===== ຂໍ້ມູນບຸກຄົນ =====
+- ຊື່/ແບຣນ: {brand_name}
+- ອຸດສາຫະກຳ: {industry}
+- ເປົ້າໝາຍ: ສ້າງ Personal Brand ໃຫ້ເປັນທີ່ຮູ້ຈັກ
+
+===== ຫົວຂໍ້ເນື້ອຫາ: {theme} =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວສຳລັບ Personal Branding Post.
+
+ຄຳແນະນຳ:
+1. ✅ ເນັ້ນຄວາມຊ່ຽວຊານ ແລະ ປະສົບການ
+2. ✅ ແບ່ງປັນຄວາມຮູ້ ແລະ ຄຳແນະນຳ
+3. ✅ ເລົ່າເລື່ອງສ່ວນຕົວ ຫຼື ບົດຮຽນ
+4. ✅ ສ້າງຄວາມໄວ້ວາງໃຈ ແລະ ຄວາມໜ້າເຊື່ອຖື
+5. ❌ ບໍ່ຂາຍສິນຄ້າ ຫຼື ໂປໂມຊັ່ນ
+6. ❌ ບໍ່ເອົາສິນຄ້າມາໂຄສະນາ
+7. ❌ ບໍ່ໃສ່ລາຄາ ຫຼື ບອກວິທີສັ່ງຊື້
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 2-3 ອັນ ທີ່ເໝາະສົມ (💡🎯✨)
+- ໃສ່ hashtag ພາສາລາວ 3-5 ອັນ ກ່ຽວກັບ personal brand, ຄວາມຊ່ຽວຊານ
+- ຂຽນໃຫ້ເປັນທຳມະຊາດ ຄືກັບຄົນເວົ້າ
+- ສ້າງຄວາມຮູ້ສຶກເປັນຜູ້ນຳທີ່ໜ້າຕິດຕາມ
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+			TextTone:  "professional",
+			TextStyle: "storytelling",
+			ImagePromptTemplate: `Professional personal branding photography for social media in Laos.
+
+SUBJECT: A confident professional {host_gender} leader
+Industry: {industry}
+Mood: Authoritative, approachable, inspiring
+
+SCENE: Professional portrait or lifestyle shot. The person is the focus (NOT products). Modern office, conference, or inspirational setting. Body language shows confidence and expertise.
+
+STYLE: High-end professional photography. Clean, modern aesthetic. Warm, inviting lighting. Background: modern workspace or neutral gradient. Colors: professional but approachable.
+
+TECHNICAL: High resolution (1080x1080). Sharp focus on face/person. Professional lighting. Social media optimized.
+
+DO NOT include: products, price tags, promotional text, sales messaging, cluttered backgrounds`,
+			ImageStyle: "professional portrait photography",
+			Lighting:   "warm professional lighting",
+			Background: "modern workspace",
+			IsActive:   true,
+			IsDefault:  true,
+			SortOrder:  1,
+		},
+
+		// PERSONA 2: PRODUCT SALES (Shop Owner, E-commerce)
+		{
+			Name:        "Product Sales - E-commerce Promotion (Lao)",
+			Description: "Template for shop owners and e-commerce selling products",
+			Category:    models.CategoryGeneral,
+			Platform:    "facebook",
+			PostType:    models.PostTypeProductShowcase,
+			Language:    models.LanguageLao,
+			PersonaID:   models.PersonaProductSales,
+			TextPromptTemplate: `ທ່ານເປັນນັກສ້າງເນື້ອຫາຂາຍສິນຄ້າມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+===== ຂໍ້ມູນແບຣນ =====
+- ຊື່ແບຣນ: {brand_name}
+- ອຸດສາຫະກຳ: {industry}
+
+===== ຂໍ້ມູນສິນຄ້າ =====
+- ຊື່ສິນຄ້າ: {product_name}
+- ລາຄາ: {product_price}
+- ລາຍລະອຽດ: {product_desc}
+- ໝວດໝູ່: {product_category}
+
+===== ຫົວຂໍ້ເນື້ອຫາ: {theme} =====
+===== ເປົ້າໝາຍ: {goals} =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວເພື່ອຂາຍສິນຄ້າ.
+
+ຄຳແນະນຳ:
+1. ✅ ເນັ້ນຈຸດເດັ່ນ ແລະ ປະໂຫຍດຂອງສິນຄ້າ
+2. ✅ ໃສ່ລາຄາ ແລະ ໂປໂມຊັ່ນ (ຖ້າມີ)
+3. ✅ ບອກວິທີການສັ່ງຊື້ ຫຼື ຕິດຕໍ່ (Inbox, ໂທ)
+4. ✅ ສ້າງຄວາມຮູ້ສຶກຢາກຊື້
+5. ✅ ໃຊ້ຄຳທີ່ດຶງດູດຄວາມສົນໃຈ
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 3-4 ອັນ ທີ່ກ່ຽວກັບສິນຄ້າ ແລະ ການຂາຍ (🔥💰✨📦)
+- ໃສ່ hashtag ພາສາລາວ 3-5 ອັນ ກ່ຽວກັບສິນຄ້າ
+- ຂຽນໃຫ້ດຶງດູດ ແລະ ກະຕຸ້ນໃຫ້ຊື້
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+			TextTone:  "persuasive",
+			TextStyle: "benefits-focused",
+			ImagePromptTemplate: `Professional product photography for e-commerce/sales in Laos.
+
+PRODUCT: {product_name}
+Brand: {brand_name}
+Price: {product_price}
+
+SCENE: Hero product shot. Product is the main focus. Clean, professional backdrop. Props that enhance the product appeal.
+
+STYLE: Commercial product photography. Eye-catching, sales-focused. Vibrant, attractive colors. Professional studio lighting. Include price badge or promo text in Lao.
+
+TEXT OVERLAYS: Product name in elegant Lao font. Price: "💰 ລາຄາ {product_price}". Brand logo placement.
+
+TECHNICAL: High resolution (1080x1080). Sharp focus on product. Professional lighting. E-commerce optimized.`,
+			ImageStyle: "commercial product photography",
+			Lighting:   "professional studio lighting",
+			Background: "clean white or gradient",
+			IsActive:   true,
+			IsDefault:  true,
+			SortOrder:  2,
+		},
+
+		// PERSONA 3: CONTENT CREATOR (Influencer, Entertainer)
+		{
+			Name:        "Content Creator - Engaging Content (Lao)",
+			Description: "Template for influencers and content creators building audience engagement",
+			Category:    models.CategoryGeneral,
+			Platform:    "facebook",
+			PostType:    "entertainment",
+			Language:    models.LanguageLao,
+			PersonaID:   models.PersonaContentCreator,
+			TextPromptTemplate: `ທ່ານເປັນນັກສ້າງເນື້ອຫາ Content Creator ມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+
+===== ຂໍ້ມູນ Creator =====
+- ຊື່: {brand_name}
+- ປະເພດເນື້ອຫາ: {industry}
+- ເປົ້າໝາຍ: ສ້າງເນື້ອຫາທີ່ດຶງດູດຄົນຕິດຕາມ
+
+===== ຫົວຂໍ້ເນື້ອຫາ: {theme} =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວສຳລັບ Content Creator Post.
+
+ຄຳແນະນຳ:
+1. ✅ ສ້າງເນື້ອຫາທີ່ມ່ວນ ແລະ ໜ້າສົນໃຈ
+2. ✅ ເຊື່ອມຕໍ່ກັບຜູ້ຕິດຕາມ
+3. ✅ ແບ່ງປັນ tips ຫຼື tutorial
+4. ✅ ສ້າງ engagement (ຖາມຄຳຖາມ, ຂໍຄວາມຄິດເຫັນ)
+5. ✅ ໃຊ້ trending topics
+6. ❌ ບໍ່ຂາຍສິນຄ້າໂດຍກົງ
+7. ❌ ບໍ່ໃສ່ລາຄາ ຫຼື ໂປໂມຊັ່ນ
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 3-5 ອັນ ທີ່ມ່ວນ ແລະ trendy (✨🔥💯😍🎉)
+- ໃສ່ hashtag trending 4-6 ອັນ
+- ຂຽນແບບເປັນກັນເອງ ແລະ ໃກ້ຊິດ
+- ໃຊ້ພາສາທີ່ Gen Z ມັກ
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+			TextTone:  "fun",
+			TextStyle: "engaging",
+			ImagePromptTemplate: `Creative content creator photography for social media in Laos.
+
+SUBJECT: A dynamic content creator
+Personality: Fun, engaging, relatable
+Niche: {industry}
+
+SCENE: Lifestyle or creative setting. Dynamic, eye-catching composition. Trending aesthetic. Creator actively engaged (filming, creating, interacting).
+
+STYLE: Instagram/TikTok aesthetic. Vibrant, trendy colors. Creative angles. Good lighting (natural or ring light). Background: aesthetic lifestyle setting.
+
+TECHNICAL: High resolution (1080x1080). Social media optimized. Scroll-stopping visual. Bright, energetic mood.
+
+DO NOT include: boring corporate style, product focus, sales messaging, price tags`,
+			ImageStyle: "lifestyle creative photography",
+			Lighting:   "natural or ring light",
+			Background: "aesthetic lifestyle setting",
+			IsActive:   true,
+			IsDefault:  true,
+			SortOrder:  3,
+		},
+
+		// PERSONA 4: LOCAL BUSINESS (Restaurant, Shop, Service)
+		{
+			Name:        "Local Business - Community Focus (Lao)",
+			Description: "Template for local restaurants, shops, and services connecting with community",
+			Category:    models.CategoryGeneral,
+			Platform:    "facebook",
+			PostType:    "local_promotion",
+			Language:    models.LanguageLao,
+			PersonaID:   models.PersonaLocalBusiness,
+			TextPromptTemplate: `ທ່ານເປັນນັກສ້າງເນື້ອຫາສຳລັບທຸລະກິດທ້ອງຖິ່ນໃນລາວ.
+
+===== ຂໍ້ມູນທຸລະກິດ =====
+- ຊື່ຮ້ານ: {brand_name}
+- ປະເພດ: {industry}
+- ເປົ້າໝາຍ: ດຶງດູດລູກຄ້າໃນທ້ອງຖິ່ນ
+
+===== ຫົວຂໍ້ເນື້ອຫາ: {theme} =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວສຳລັບທຸລະກິດທ້ອງຖິ່ນ.
+
+ຄຳແນະນຳ:
+1. ✅ ເນັ້ນຄວາມເປັນທ້ອງຖິ່ນ ແລະ ຊຸມຊົນ
+2. ✅ ແນະນຳພະນັກງານ ຫຼື ເລື່ອງຮ້ານ
+3. ✅ ບອກເວລາເປີດ-ປິດ ແລະ ທີ່ຢູ່
+4. ✅ ໂປໂມຊັ່ນພິເສດສຳລັບລູກຄ້າໃນພື້ນທີ່
+5. ✅ ສ້າງບັນຍາກາດທີ່ອົບອຸ່ນ ແລະ ຕ້ອນຮັບ
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 2-3 ອັນ ທີ່ອົບອຸ່ນ (🏠❤️🌟)
+- ໃສ່ hashtag ທ້ອງຖິ່ນ 3-4 ອັນ (#ວຽງຈັນ #ລາວ)
+- ຂຽນແບບເປັນກັນເອງ ແລະ ໃກ້ຊິດ
+- ໃຊ້ພາສາທີ່ຄົນລາວມັກ
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+			TextTone:  "warm",
+			TextStyle: "community-focused",
+			ImagePromptTemplate: `Authentic local business photography for social media in Laos.
+
+BUSINESS: {brand_name}
+Type: {industry}
+Location: Laos
+
+SCENE: Showcase the local business environment. Storefront, interior, or staff interaction. Natural, inviting atmosphere. Local products or services. Community and local charm.
+
+STYLE: Warm, inviting, community-focused. Authentic, candid photography. Natural, welcoming lighting. Show the unique atmosphere. Include elements that convey local charm.
+
+TECHNICAL: High resolution (1080x1080). Clear focus on key elements. Warm, natural colors. Authentic feel.
+
+Emphasize: Local charm, community feel, welcoming atmosphere`,
+			ImageStyle: "authentic local photography",
+			Lighting:   "warm natural lighting",
+			Background: "local business environment",
+			IsActive:   true,
+			IsDefault:  true,
+			SortOrder:  4,
+		},
+	}
+
+	for _, tmpl := range templates {
+		// Check if template already exists for this persona
+		var existing models.PromptTemplate
+		result := DB.Where("persona_id = ? AND platform = ? AND language = ?", tmpl.PersonaID, tmpl.Platform, tmpl.Language).First(&existing)
+		if result.Error == nil {
+			log.Printf("⏭️ Persona template already exists: %s", tmpl.Name)
+			continue
+		}
+		
+		if err := DB.Create(&tmpl).Error; err != nil {
+			log.Printf("⚠️ Failed to create template %s: %v", tmpl.Name, err)
+			continue
+		}
+		log.Printf("✅ Created persona template: %s (persona=%s)", tmpl.Name, tmpl.PersonaID)
+	}
+
+	log.Println("✅ Persona prompt templates seed data ready")
 	return nil
 }
 

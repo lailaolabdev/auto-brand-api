@@ -44,6 +44,14 @@ const (
 	LanguageEnglish = "english"
 )
 
+// Persona constants - Different content strategies
+const (
+	PersonaPersonalBrand  = "personal_brand"   // CEO, Founder, Expert - thought leadership
+	PersonaProductSales   = "product_sales"    // Shop Owner, E-commerce - sell products
+	PersonaContentCreator = "content_creator"  // Influencer - entertainment, tutorials
+	PersonaLocalBusiness  = "local_business"   // Local shop/restaurant - community focus
+)
+
 // PromptTemplate stores detailed templates for AI content generation
 type PromptTemplate struct {
 	ID          uuid.UUID `gorm:"type:uuid;primaryKey" json:"id"`
@@ -53,6 +61,9 @@ type PromptTemplate struct {
 	Platform    string    `gorm:"not null;index" json:"platform"`       // facebook, instagram, tiktok
 	PostType    string    `gorm:"not null;index" json:"post_type"`      // product_showcase, promotion, livestream, etc.
 	Language    string    `gorm:"not null;default:'lao'" json:"language"` // lao, thai, english
+	
+	// Persona-specific targeting (NEW: for persona-aware content generation)
+	PersonaID   string    `gorm:"index" json:"persona_id"`              // personal_brand, product_sales, content_creator, local_business
 
 	// Text Generation Template
 	TextPromptTemplate string `gorm:"type:text" json:"text_prompt_template"` // Template for generating caption text

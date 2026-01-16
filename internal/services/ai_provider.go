@@ -151,12 +151,261 @@ func AnalyzeCaption(caption string) *CaptionAnalysis {
 
 // BuildImagePromptFromCaption creates a detailed image generation prompt
 // based on the generated caption and product context
-// ENHANCED: Includes Lao text overlays for professional e-commerce style
+// LEGACY: For backwards compatibility, calls persona-aware version with product_sales default
 func BuildImagePromptFromCaption(caption string, productName, productPrice, productImageURL, brandName string, analysis *CaptionAnalysis) string {
+	return BuildPersonaAwareImagePrompt(caption, productName, productPrice, productImageURL, brandName, "", "", analysis, "product_sales")
+}
+
+// BuildPersonaAwareImagePrompt creates persona-specific image prompts
+// CRITICAL: Different personas need COMPLETELY different image styles
+// - personal_brand: Professional portrait/thought leadership (NO product focus)
+// - content_creator: Lifestyle/engagement focused (NO sales text)
+// - product_sales: E-commerce product showcase (WITH prices/promos)
+// - local_business: Warm business atmosphere (WITH local charm)
+func BuildPersonaAwareImagePrompt(caption string, productName, productPrice, productImageURL, brandName, hostName, hostImageURL string, analysis *CaptionAnalysis, personaID string) string {
+	switch personaID {
+	case "personal_brand":
+		return buildPersonalBrandImagePrompt(caption, brandName, hostName, analysis)
+	case "content_creator":
+		return buildContentCreatorImagePrompt(caption, brandName, hostName, analysis)
+	case "local_business":
+		return buildLocalBusinessImagePrompt(caption, productName, brandName, analysis)
+	case "product_sales":
+		return buildProductSalesImagePrompt(caption, productName, productPrice, brandName, analysis)
+	default:
+		// Default to product sales for backwards compatibility
+		return buildProductSalesImagePrompt(caption, productName, productPrice, brandName, analysis)
+	}
+}
+
+// ============================================================
+// PERSONAL BRAND: Professional Portrait / Thought Leadership
+// NO product prices, NO sales text, Focus on the PERSON
+// ============================================================
+func buildPersonalBrandImagePrompt(caption, brandName, hostName string, analysis *CaptionAnalysis) string {
 	var promptParts []string
 
-	// Base instruction - emphasize Lao/Thai e-commerce style
-	promptParts = append(promptParts, 
+	// Base instruction - Professional portrait photography
+	promptParts = append(promptParts,
+		"Create a professional personal branding portrait photo for Facebook/Instagram",
+		"Style: Executive/thought leader portrait - modern, confident, approachable",
+		"This is NOT a product advertisement - it's a professional profile image",
+	)
+
+	// Subject focus - the person
+	if hostName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("Subject: Professional %s looking confident and approachable", hostName))
+	} else {
+		promptParts = append(promptParts, "Subject: A confident professional Asian business person")
+	}
+
+	// Scene based on caption analysis
+	switch analysis.MessageType {
+	case "educational":
+		promptParts = append(promptParts,
+			"Scene: Person presenting/speaking at a modern office or conference",
+			"Body language: Engaged, explaining, pointing or gesturing",
+			"Props: May include laptop, whiteboard, or presentation",
+		)
+	case "quality":
+		promptParts = append(promptParts,
+			"Scene: Executive portrait in premium office setting",
+			"Body language: Confident, composed, leadership presence",
+			"Background: Modern office with city view or elegant interior",
+		)
+	default:
+		promptParts = append(promptParts,
+			"Scene: Professional in modern workspace or urban setting",
+			"Body language: Natural, confident, approachable smile",
+			"Background: Clean modern office or subtle gradient",
+		)
+	}
+
+	// Visual style
+	promptParts = append(promptParts,
+		"",
+		"Visual style:",
+		"- High-end professional photography aesthetic",
+		"- Warm, natural lighting (like LinkedIn profile photos)",
+		"- Sharp focus on face, slight background blur",
+		"- Color palette: Professional blues, grays, earth tones",
+		"- NO promotional text overlays",
+		"- NO price tags or sale badges",
+		"- NO product focus",
+	)
+
+	// Brand name only (subtle)
+	if brandName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("Optional: Subtle '%s' logo watermark in corner (small, non-intrusive)", brandName))
+	}
+
+	// Technical specs
+	promptParts = append(promptParts,
+		"",
+		"Technical specs:",
+		"- Square format 1:1 (1080x1080px)",
+		"- High resolution portrait photography",
+		"- Professional lighting setup",
+		"- Clean, uncluttered composition",
+	)
+
+	// Negative guidance - CRITICAL for personal brand
+	promptParts = append(promptParts,
+		"",
+		"CRITICAL - DO NOT INCLUDE:",
+		"- Price tags or pricing information",
+		"- Sale/discount badges",
+		"- 'ລາຄາພິເສດ' or 'ສົ່ງຟຣີ' text",
+		"- Product promotional elements",
+		"- E-commerce style design",
+		"- Cartoon or illustration style",
+	)
+
+	return strings.Join(promptParts, ". ")
+}
+
+// ============================================================
+// CONTENT CREATOR: Lifestyle / Engagement Focused
+// NO hard sales, focus on personality and engagement
+// ============================================================
+func buildContentCreatorImagePrompt(caption, brandName, hostName string, analysis *CaptionAnalysis) string {
+	var promptParts []string
+
+	// Base instruction - Lifestyle content creator style
+	promptParts = append(promptParts,
+		"Create an engaging lifestyle content creator photo for Instagram/TikTok",
+		"Style: Trendy, authentic, Instagram-worthy aesthetic",
+		"This is content creator lifestyle - NOT a product advertisement",
+	)
+
+	// Subject focus
+	if hostName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("Subject: %s in authentic, relatable moment", hostName))
+	} else {
+		promptParts = append(promptParts, "Subject: Engaging content creator in lifestyle setting")
+	}
+
+	// Scene based on analysis
+	switch analysis.Emotion {
+	case "excited":
+		promptParts = append(promptParts,
+			"Scene: Energetic, dynamic setting with vibrant colors",
+			"Expression: Genuine excitement, big smile, engaging with camera",
+		)
+	case "helpful":
+		promptParts = append(promptParts,
+			"Scene: Tutorial or sharing moment",
+			"Expression: Friendly, approachable, teaching pose",
+		)
+	default:
+		promptParts = append(promptParts,
+			"Scene: Casual lifestyle setting (cafe, home, outdoor)",
+			"Expression: Natural, relatable, authentic moment",
+		)
+	}
+
+	// Visual style
+	promptParts = append(promptParts,
+		"",
+		"Visual style:",
+		"- Instagram influencer aesthetic",
+		"- Bright, airy lighting",
+		"- Trendy color palette",
+		"- Candid, authentic feel",
+		"- May include lifestyle props (coffee, phone, plants)",
+		"- NO sales text or promotional overlays",
+		"- NO price tags",
+	)
+
+	// Technical specs
+	promptParts = append(promptParts,
+		"",
+		"Technical specs:",
+		"- Square format 1:1 (1080x1080px)",
+		"- High resolution lifestyle photography",
+		"- Natural or soft lighting",
+		"- Scroll-stopping composition",
+	)
+
+	// Negative guidance
+	promptParts = append(promptParts,
+		"",
+		"DO NOT INCLUDE:",
+		"- E-commerce promotional style",
+		"- Price tags or shipping info",
+		"- Hard sales messaging",
+		"- Corporate stiff poses",
+	)
+
+	return strings.Join(promptParts, ". ")
+}
+
+// ============================================================
+// LOCAL BUSINESS: Warm, Community-Focused
+// Showcases the business atmosphere and local charm
+// ============================================================
+func buildLocalBusinessImagePrompt(caption, productName, brandName string, analysis *CaptionAnalysis) string {
+	var promptParts []string
+
+	// Base instruction
+	promptParts = append(promptParts,
+		"Create a warm, inviting local business photo for Facebook",
+		"Style: Authentic local business charm - welcoming and community-focused",
+	)
+
+	// Business focus
+	if brandName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("Business: %s - local Lao business", brandName))
+	}
+
+	// Product/service if available
+	if productName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("Featured: %s", productName))
+	}
+
+	// Scene
+	promptParts = append(promptParts,
+		"Scene: Interior/exterior of welcoming local business",
+		"Atmosphere: Warm, friendly, inviting",
+		"May include: Staff smiling, customers enjoying, product displays",
+	)
+
+	// Visual style
+	promptParts = append(promptParts,
+		"",
+		"Visual style:",
+		"- Authentic, not overly polished",
+		"- Warm lighting and colors",
+		"- Shows real business environment",
+		"- Local Lao aesthetic elements",
+	)
+
+	// Text overlays (appropriate for local business)
+	if brandName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("Include: '%s' business name in friendly font", brandName))
+	}
+
+	// Technical specs
+	promptParts = append(promptParts,
+		"",
+		"Technical specs:",
+		"- Square format 1:1 (1080x1080px)",
+		"- High resolution",
+		"- Natural, warm lighting",
+	)
+
+	return strings.Join(promptParts, ". ")
+}
+
+// ============================================================
+// PRODUCT SALES: E-commerce Product Showcase
+// Full promotional style with prices, badges, CTAs
+// ============================================================
+func buildProductSalesImagePrompt(caption, productName, productPrice, brandName string, analysis *CaptionAnalysis) string {
+	var promptParts []string
+
+	// Base instruction - E-commerce style
+	promptParts = append(promptParts,
 		"Create a professional Thai/Lao e-commerce promotional image for Facebook/Instagram",
 		"Style: Professional online shop aesthetic with text overlays",
 	)
@@ -191,12 +440,6 @@ func BuildImagePromptFromCaption(caption string, productName, productPrice, prod
 			"Elegant composition with high-end feel",
 			"Professional photography aesthetic",
 		)
-	case "educational":
-		promptParts = append(promptParts,
-			"Design style: Informative product feature highlight",
-			"Clear, easy to read layout",
-			"Helpful visual cues and icons",
-		)
 	default:
 		promptParts = append(promptParts,
 			"Design style: Professional product showcase",
@@ -226,35 +469,21 @@ func BuildImagePromptFromCaption(caption string, productName, productPrice, prod
 		}
 	}
 
-	// ============================================================
-	// CRITICAL: Lao Text Overlays for Professional E-commerce
-	// ============================================================
+	// Lao Text Overlays for E-commerce
 	promptParts = append(promptParts,
 		"",
 		"IMPORTANT - Include Lao language text overlays on the image:",
 	)
 
-	// Product name as text overlay
 	if productName != "" {
 		promptParts = append(promptParts, fmt.Sprintf("1. Product name: '%s' in elegant font at top", productName))
 	}
 
-	// Brand name
 	if brandName != "" {
 		promptParts = append(promptParts, fmt.Sprintf("2. Brand name: '%s' in professional placement", brandName))
 	}
 
-	// Price tag from caption analysis
-	if len(analysis.TextOverlays) > 0 {
-		for i, overlay := range analysis.TextOverlays {
-			if i >= 2 {
-				break // Limit to 2 additional overlays
-			}
-			promptParts = append(promptParts, fmt.Sprintf("%d. Text: '%s'", i+3, overlay))
-		}
-	}
-
-	// Add price banner instruction with actual price
+	// Price banner
 	if productPrice != "" && productPrice != "ລາຄາພິເສດ" {
 		promptParts = append(promptParts,
 			fmt.Sprintf("Include price banner: '💰 ລາຄາ %s ກີບ' in red/gold eye-catching style", productPrice),
@@ -268,7 +497,7 @@ func BuildImagePromptFromCaption(caption string, productName, productPrice, prod
 		"Include CTA text: '📦 ສົ່ງຟຣີທົ່ວລາວ' (Free shipping)",
 	)
 
-	// Technical specifications
+	// Technical specs
 	promptParts = append(promptParts,
 		"",
 		"Technical specs:",

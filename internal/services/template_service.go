@@ -74,42 +74,111 @@ type FilledTemplate struct {
 }
 
 // GetTemplate finds the best matching template for the given criteria
+// WORLD-STANDARD: Persona-first lookup ensures content matches user's content strategy
 func (s *TemplateService) GetTemplate(ctx context.Context, category, platform, postType, language string) (*models.PromptTemplate, error) {
+	// Legacy method - use GetTemplateWithPersona for persona-aware lookup
+	return s.GetTemplateWithPersona(ctx, category, platform, postType, language, "")
+}
+
+// GetTemplateWithPersona finds the best matching template with PERSONA PRIORITY
+// Query order (most specific to least specific):
+// 1. Exact persona + category + platform + language match
+// 2. Persona + general category match  
+// 3. Non-persona category match (backward compatibility)
+// 4. Return nil → use hardcoded persona-aware defaults
+func (s *TemplateService) GetTemplateWithPersona(ctx context.Context, category, platform, postType, language, personaID string) (*models.PromptTemplate, error) {
 	var template models.PromptTemplate
 
-	// Try exact match first
+	// ============================================================
+	// PRIORITY 1: Persona-specific template (HIGHEST PRIORITY)
+	// This ensures personal_brand users get thought leadership prompts,
+	// not product sales prompts
+	// ============================================================
+	if personaID != "" {
+		log.Printf("🎭 [TEMPLATE] Looking for persona-specific template: persona=%s, platform=%s, language=%s", 
+			personaID, platform, language)
+		
+		// Try exact persona + category match
+		err := s.db.Where(
+			"persona_id = ? AND category = ? AND platform = ? AND language = ? AND is_active = true",
+			personaID, category, platform, language,
+		).First(&template).Error
+		
+		if err == nil {
+			log.Printf("✅ [TEMPLATE] Found persona-specific template: %s (persona=%s)", template.Name, personaID)
+			return &template, nil
+		}
+		
+		// Try persona + general category (any post type)
+		err = s.db.Where(
+			"persona_id = ? AND category = 'general' AND platform = ? AND language = ? AND is_active = true",
+			personaID, platform, language,
+		).First(&template).Error
+		
+		if err == nil {
+			log.Printf("✅ [TEMPLATE] Found persona general template: %s (persona=%s)", template.Name, personaID)
+			return &template, nil
+		}
+		
+		// Try persona with any category (just match persona + platform + language)
+		err = s.db.Where(
+			"persona_id = ? AND platform = ? AND language = ? AND is_active = true",
+			personaID, platform, language,
+		).First(&template).Error
+		
+		if err == nil {
+			log.Printf("✅ [TEMPLATE] Found persona template (any category): %s (persona=%s)", template.Name, personaID)
+			return &template, nil
+		}
+		
+		log.Printf("🎭 [TEMPLATE] No persona-specific template found for persona=%s, will use persona-aware defaults", personaID)
+	}
+
+	// ============================================================
+	// PRIORITY 2: Non-persona templates (backward compatibility)
+	// Only used when personaID is empty or no persona template exists
+	// ============================================================
+	
+	// Try exact category + platform + postType match (no persona)
 	err := s.db.Where(
-		"category = ? AND platform = ? AND post_type = ? AND language = ? AND is_active = true",
+		"(persona_id IS NULL OR persona_id = '') AND category = ? AND platform = ? AND post_type = ? AND language = ? AND is_active = true",
 		category, platform, postType, language,
 	).First(&template).Error
 
 	if err == nil {
+		log.Printf("📝 [TEMPLATE] Found non-persona template: %s", template.Name)
 		return &template, nil
 	}
 
-	// Try category + platform match (any post type)
+	// Try category + platform match (any post type, no persona)
 	err = s.db.Where(
-		"category = ? AND platform = ? AND language = ? AND is_active = true AND is_default = true",
+		"(persona_id IS NULL OR persona_id = '') AND category = ? AND platform = ? AND language = ? AND is_active = true AND is_default = true",
 		category, platform, language,
 	).First(&template).Error
 
 	if err == nil {
+		log.Printf("📝 [TEMPLATE] Found non-persona default template: %s", template.Name)
 		return &template, nil
 	}
 
-	// Try general category fallback
+	// Try general category fallback (no persona)
 	err = s.db.Where(
-		"category = 'general' AND platform = ? AND language = ? AND is_active = true",
+		"(persona_id IS NULL OR persona_id = '') AND category = 'general' AND platform = ? AND language = ? AND is_active = true",
 		platform, language,
 	).First(&template).Error
 
 	if err == nil {
+		log.Printf("📝 [TEMPLATE] Found general fallback template: %s", template.Name)
 		return &template, nil
 	}
 
-	// Return nil if no template found (will use default prompts)
-	log.Printf("⚠️ [TEMPLATE] No template found for category=%s, platform=%s, postType=%s, language=%s",
-		category, platform, postType, language)
+	// ============================================================
+	// PRIORITY 3: Return nil → FillTemplate will use persona-aware defaults
+	// This is intentional: persona-aware defaults in getDefaultFilledTemplate()
+	// are better than non-persona database templates
+	// ============================================================
+	log.Printf("⚠️ [TEMPLATE] No template found - will use persona-aware defaults (persona=%s, category=%s, platform=%s)",
+		personaID, category, platform)
 	return nil, nil
 }
 
@@ -204,17 +273,24 @@ func (s *TemplateService) getDefaultFilledTemplate(ctx *TemplateContext) *Filled
 	var includeHost bool
 	var imageStyle, background string
 
+	log.Printf("🎭 [TEMPLATE_SERVICE] getDefaultFilledTemplate - PersonaID: '%s' (len: %d)", ctx.PersonaID, len(ctx.PersonaID))
+
 	switch ctx.PersonaID {
 	case "personal_brand":
+		log.Printf("✅ [TEMPLATE_SERVICE] Using PERSONAL_BRAND prompts")
 		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getPersonalBrandPrompts(ctx)
 	case "content_creator":
+		log.Printf("✅ [TEMPLATE_SERVICE] Using CONTENT_CREATOR prompts")
 		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getContentCreatorPrompts(ctx)
 	case "local_business":
+		log.Printf("✅ [TEMPLATE_SERVICE] Using LOCAL_BUSINESS prompts")
 		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getLocalBusinessPrompts(ctx)
 	case "product_sales":
+		log.Printf("✅ [TEMPLATE_SERVICE] Using PRODUCT_SALES prompts")
 		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getProductSalesPrompts(ctx)
 	default:
 		// Fallback to product-focused for unknown personas
+		log.Printf("⚠️ [TEMPLATE_SERVICE] Unknown persona '%s', falling back to PRODUCT_SALES prompts", ctx.PersonaID)
 		textPrompt, imagePrompt, includeHost, imageStyle, background = s.getProductSalesPrompts(ctx)
 	}
 

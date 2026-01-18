@@ -22,8 +22,33 @@ func NewPlanDiscoveryHandler(db *gorm.DB) *PlanDiscoveryHandler {
 func (h *PlanDiscoveryHandler) GetDiscoveryOptions(c *fiber.Ctx) error {
 	var options models.PlanDiscoveryOptions
 
-	// Fetch personas
-	if err := h.DB.Where("is_active = ?", true).
+	// ================================================
+	// FETCH PERSONAS WITH 2-STEP HIERARCHY
+	// ================================================
+	
+	// Step 1: Fetch top-level personas (Personal, Business)
+	var topLevelPersonas []models.PlanPersona
+	if err := h.DB.Where("is_active = ? AND is_top_level = ?", true, true).
+		Order("sort_order ASC").
+		Find(&topLevelPersonas).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch top-level personas"})
+	}
+	
+	// Step 2: For each top-level persona, fetch its sub-personas
+	for i := range topLevelPersonas {
+		var subPersonas []models.PlanPersona
+		if err := h.DB.Where("is_active = ? AND parent_id = ?", true, topLevelPersonas[i].ID).
+			Order("sort_order ASC").
+			Find(&subPersonas).Error; err != nil {
+			return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch sub-personas"})
+		}
+		topLevelPersonas[i].SubPersonas = subPersonas
+	}
+	options.TopLevelPersonas = topLevelPersonas
+	
+	// Step 3: Also fetch all selectable personas (non-top-level) for backward compatibility
+	// These are the actual personas used in content plans
+	if err := h.DB.Where("is_active = ? AND is_top_level = ?", true, false).
 		Order("sort_order ASC").
 		Find(&options.Personas).Error; err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch personas"})
@@ -203,6 +228,11 @@ func generateSmartStrategy(
 		contentMix["behind_scenes"] = 25
 		contentMix["industry_insights"] = 25
 		contentMix["personal_journey"] = 15
+	case "business_brand": // NEW: B2B/Tech/Corporate brand
+		contentMix["brand_awareness"] = 30
+		contentMix["customer_stories"] = 25
+		contentMix["industry_insights"] = 25
+		contentMix["company_culture"] = 20
 	case "product_sales":
 		contentMix["product_showcase"] = 40
 		contentMix["customer_testimonials"] = 25
@@ -234,6 +264,15 @@ func generateSmartStrategy(
 			"Lessons learned from your journey",
 			"Tips for others in your industry",
 			"Company milestones and achievements",
+		}
+	case "business_brand": // NEW: B2B/Tech/Corporate brand
+		sampleTopics = []string{
+			"Customer success stories and case studies",
+			"Industry insights and market trends",
+			"Company culture and team highlights",
+			"Product/service updates and features",
+			"Brand story and company mission",
+			"Behind-the-scenes of operations",
 		}
 	case "product_sales":
 		sampleTopics = []string{

@@ -50,6 +50,7 @@ const (
 	PersonaProductSales   = "product_sales"    // Shop Owner, E-commerce - sell products
 	PersonaContentCreator = "content_creator"  // Influencer - entertainment, tutorials
 	PersonaLocalBusiness  = "local_business"   // Local shop/restaurant - community focus
+	PersonaBusinessBrand  = "business_brand"   // B2B, Tech Company, Corporate - business identity (not personal face)
 )
 
 // PromptTemplate stores detailed templates for AI content generation

@@ -8,6 +8,7 @@ import (
 )
 
 // PlanPersona represents "Who are you?" options
+// Supports 2-step selection: Top-level (Personal/Business) -> Specific sub-persona
 type PlanPersona struct {
 	ID           string         `json:"id" gorm:"primaryKey"`
 	Emoji        string         `json:"emoji"`
@@ -18,6 +19,13 @@ type PlanPersona struct {
 	ContentFocus pq.StringArray `json:"content_focus,omitempty" gorm:"type:text[]"`
 	SortOrder    int            `json:"sort_order" gorm:"default:0"`
 	IsActive     bool           `json:"is_active" gorm:"default:true"`
+	// New fields for 2-step selection
+	PersonaType  string         `json:"persona_type,omitempty" gorm:"column:persona_type;default:business"` // "personal" or "business"
+	IsTopLevel   bool           `json:"is_top_level" gorm:"column:is_top_level;default:false"`              // true for Personal/Business top categories
+	ParentID     *string        `json:"parent_id,omitempty" gorm:"column:parent_id"`                        // parent persona id (null for top-level)
+	IconURL      *string        `json:"icon_url,omitempty" gorm:"column:icon_url"`                          // optional icon URL
+	// Sub-personas (populated when fetching hierarchically)
+	SubPersonas  []PlanPersona  `json:"sub_personas,omitempty" gorm:"-"`                                    // not in DB, populated by query
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
 }
@@ -103,7 +111,9 @@ func (PlanPostingSchedule) TableName() string {
 
 // PlanDiscoveryOptions bundles all options for the discovery flow
 type PlanDiscoveryOptions struct {
-	Personas         []PlanPersona         `json:"personas"`
+	// 2-step persona selection: top-level categories with sub-personas
+	TopLevelPersonas []PlanPersona         `json:"top_level_personas"` // Personal, Business (with sub_personas populated)
+	Personas         []PlanPersona         `json:"personas"`           // All personas flat list (for backward compatibility)
 	SuccessGoals     []PlanSuccessGoal     `json:"success_goals"`
 	ComfortLevels    []PlanComfortLevel    `json:"comfort_levels"`
 	VisualStyles     []PlanVisualStyle     `json:"visual_styles"`

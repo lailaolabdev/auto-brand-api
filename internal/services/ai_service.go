@@ -597,6 +597,8 @@ func (s *AIService) buildRegenerationPrompt(req *RegenerateCaptionRequest) strin
 	switch req.PersonaID {
 	case "personal_brand":
 		return s.buildPersonalBrandRegenerationPrompt(req)
+	case "business_brand": // NEW: B2B/Tech/Corporate brand
+		return s.buildBusinessBrandRegenerationPrompt(req)
 	case "content_creator":
 		return s.buildContentCreatorRegenerationPrompt(req)
 	case "local_business":
@@ -776,6 +778,65 @@ Platform: %s
 - ເນັ້ນຄວາມອົບອຸ່ນ, ເຊື້ອເຊີນ
 
 ສຳຄັນ: ສົ່ງຄືນພຽງຄຳບັນຍາຍໃໝ່ເທົ່ານັ້ນ.
+`, brandContext, req.Theme, req.Platform, req.OriginalCaption, req.Feedback, formatTemplate)
+
+	return prompt
+}
+
+// buildBusinessBrandRegenerationPrompt builds prompt for B2B/Tech/Corporate brands
+// Focus: Brand awareness, company culture, customer stories, NOT individual person
+func (s *AIService) buildBusinessBrandRegenerationPrompt(req *RegenerateCaptionRequest) string {
+	brandContext := ""
+	if req.Brand != nil {
+		brandContext = fmt.Sprintf(`
+===== ຂໍ້ມູນບໍລິສັດ =====
+- ຊື່ບໍລິສັດ/ແບຣນ: %s
+- ອຸດສາຫະກຳ: %s
+- ຄຳອະທິບາຍ: %s
+- ເປົ້າໝາຍ: ສ້າງ Brand Awareness ແລະ ຄວາມໜ້າເຊື່ອຖື
+`, req.Brand.Name, req.Brand.Industry, req.UserIntro)
+	}
+
+	formatTemplate := `
+===== ຮູບແບບ Business Brand (ເນັ້ນບໍລິສັດ ບໍ່ແມ່ນຄົນໃດຄົນໜຶ່ງ) =====
+
+ແຖວ 1: 🚀 [ຫົວຂໍ້ກ່ຽວກັບບໍລິສັດ/ແບຣນ] 🚀
+ແຖວ 2-4: ເນື້ອຫາຫຼັກ - ເລື່ອງບໍລິສັດ, ພາລະກິດ, ລູກຄ້າ, ຄຸນຄ່າ
+ແຖວ 5: Call-to-action ແບບ brand (ຕິດຕາມ, ຮຽນຮູ້ເພີ່ມ, ຮ່ວມງານກັບພວກເຮົາ)
+ແຖວ 6-7: 4-6 hashtag ກ່ຽວກັບ brand, ອຸດສາຫະກຳ
+
+ສຳຄັນຫຼາຍ:
+✅ ໃຊ້ "ພວກເຮົາ" ບໍ່ແມ່ນ "ຂ້ອຍ" (ເວົ້າໃນນາມບໍລິສັດ)
+✅ ເນັ້ນເລື່ອງບໍລິສັດ, ພາລະກິດ, ຄຸນຄ່າ
+✅ ແບ່ງປັນເລື່ອງລູກຄ້າ, case studies, ຄວາມສຳເລັດ
+✅ ສະແດງວັດທະນະທຳບໍລິສັດ, ທີມງານ
+✅ ສ້າງຄວາມໜ້າເຊື່ອຖື ແລະ ຄວາມເປັນມືອາຊີບ
+❌ ບໍ່ເນັ້ນຄົນໃດຄົນໜຶ່ງເປັນພິເສດ (ນີ້ບໍ່ແມ່ນ personal brand)
+❌ ບໍ່ຂາຍສິນຄ້າໂດຍກົງ, ບໍ່ໃສ່ລາຄາ
+❌ ບໍ່ເວົ້າກ່ຽວກັບໂປໂມຊັ່ນ (ນີ້ແມ່ນ brand building)`
+
+	prompt := fmt.Sprintf(`ທ່ານເປັນນັກສ້າງເນື້ອຫາ Business Brand Building ມືອາຊີບສຳລັບຕະຫຼາດລາວ.
+ນີ້ແມ່ນ BUSINESS BRAND - ເນັ້ນບໍລິສັດ ບໍ່ແມ່ນ personal brand ຫຼື ຂາຍສິນຄ້າ!
+
+%s
+
+ຫົວຂໍ້ເນື້ອຫາ: %s
+Platform: %s
+
+ຄຳບັນຍາຍເກົ່າ:
+"%s"
+
+ຄຳຕິຊົມຈາກຜູ້ໃຊ້ (ສິ່ງທີ່ຕ້ອງການປ່ຽນແປງ):
+"%s"
+
+%s
+
+ໂດຍອີງໃສ່ຄຳຕິຊົມຂອງຜູ້ໃຊ້, ສ້າງຄຳບັນຍາຍໃໝ່:
+- ຕອບສະໜອງຕາມຄຳຕິຊົມຂອງຜູ້ໃຊ້
+- ຮັກສາແນວຄິດ business brand (ໃນນາມບໍລິສັດ)
+- ໃຊ້ນ້ຳສຽງມືອາຊີບ, ໜ້າເຊື່ອຖື
+
+ສຳຄັນ: ສົ່ງຄືນພຽງຄຳບັນຍາຍໃໝ່ເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.
 `, brandContext, req.Theme, req.Platform, req.OriginalCaption, req.Feedback, formatTemplate)
 
 	return prompt

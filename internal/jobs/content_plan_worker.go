@@ -668,14 +668,15 @@ func (w *ContentPlanWorker) buildTemplateContext(brand *models.BrandProfile, pla
 		if product.Category != nil {
 			ctx.ProductCategory = *product.Category
 		}
-	} else if plan.PersonaID == "personal_brand" || plan.PersonaID == "content_creator" {
-		// For personal brand and content creator, set placeholders
+	} else if plan.PersonaID == "personal_brand" || plan.PersonaID == "content_creator" || plan.PersonaID == "business_brand" {
+		// For personal brand, content creator, and business brand - set placeholders (no product focus)
 		ctx.ProductName = ""
 		ctx.ProductPrice = ""
 		ctx.ProductDesc = ""
 	}
 
 	// Get host image if available (mainly for personal_brand and content_creator personas)
+	// Note: business_brand does NOT need host images (company focus, not individual)
 	hostImage, err := w.templateService.GetDefaultHostImage(context.Background(), brand.ID)
 	if err == nil && hostImage != nil {
 		ctx.HostName = hostImage.Name
@@ -683,6 +684,8 @@ func (w *ContentPlanWorker) buildTemplateContext(brand *models.BrandProfile, pla
 		ctx.HostGender = hostImage.Gender
 		log.Printf("👤 [TEMPLATE_CONTEXT] Host image found: %s (%s)", hostImage.Name, hostImage.Gender)
 	} else if plan.PersonaID == "personal_brand" || plan.PersonaID == "content_creator" {
+		// Only warn for personal brand and content creator (they benefit from host images)
+		// business_brand doesn't need host images
 		log.Printf("⚠️ [TEMPLATE_CONTEXT] No host image for personal brand/creator - AI will generate generic person")
 	}
 

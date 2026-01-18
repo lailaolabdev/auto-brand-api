@@ -159,6 +159,7 @@ func BuildImagePromptFromCaption(caption string, productName, productPrice, prod
 // BuildPersonaAwareImagePrompt creates persona-specific image prompts
 // CRITICAL: Different personas need COMPLETELY different image styles
 // - personal_brand: Professional portrait/thought leadership (NO product focus)
+// - business_brand: Corporate brand imagery (company focus, NOT individual)
 // - content_creator: Lifestyle/engagement focused (NO sales text)
 // - product_sales: E-commerce product showcase (WITH prices/promos)
 // - local_business: Warm business atmosphere (WITH local charm)
@@ -166,6 +167,8 @@ func BuildPersonaAwareImagePrompt(caption string, productName, productPrice, pro
 	switch personaID {
 	case "personal_brand":
 		return buildPersonalBrandImagePrompt(caption, brandName, hostName, analysis)
+	case "business_brand": // NEW: B2B/Tech/Corporate brand
+		return buildBusinessBrandImagePrompt(caption, brandName, analysis)
 	case "content_creator":
 		return buildContentCreatorImagePrompt(caption, brandName, hostName, analysis)
 	case "local_business":
@@ -258,6 +261,97 @@ func buildPersonalBrandImagePrompt(caption, brandName, hostName string, analysis
 		"- 'ລາຄາພິເສດ' or 'ສົ່ງຟຣີ' text",
 		"- Product promotional elements",
 		"- E-commerce style design",
+		"- Cartoon or illustration style",
+	)
+
+	return strings.Join(promptParts, ". ")
+}
+
+// ============================================================
+// BUSINESS BRAND: Corporate Brand Imagery
+// Focus on COMPANY identity, NOT individual person
+// ============================================================
+func buildBusinessBrandImagePrompt(caption, brandName string, analysis *CaptionAnalysis) string {
+	var promptParts []string
+
+	// Base instruction - Corporate brand imagery
+	promptParts = append(promptParts,
+		"Create professional corporate brand imagery for Facebook/Instagram",
+		"Style: Modern B2B/corporate brand visual - professional, trustworthy, innovative",
+		"This is BUSINESS BRAND imagery - focus on the COMPANY, not a specific individual",
+	)
+
+	// Company/brand focus
+	if brandName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("Brand: %s - Corporate/B2B company imagery", brandName))
+	}
+
+	// Scene based on caption analysis
+	switch analysis.MessageType {
+	case "educational":
+		promptParts = append(promptParts,
+			"Scene: Data visualization, infographic style, or knowledge sharing visual",
+			"Elements: Charts, graphs, modern data presentation",
+			"Focus: Industry insights and expertise",
+		)
+	case "quality":
+		promptParts = append(promptParts,
+			"Scene: Premium corporate imagery showing quality and excellence",
+			"Elements: Modern office, technology, professional environment",
+			"Focus: Trust, reliability, premium service",
+		)
+	case "brand":
+		promptParts = append(promptParts,
+			"Scene: Brand identity showcase with logo integration",
+			"Elements: Brand colors, logo placement, company culture",
+			"Focus: Brand recognition and identity",
+		)
+	default:
+		promptParts = append(promptParts,
+			"Scene: Modern corporate environment or abstract business concept",
+			"Elements: Technology, teamwork, innovation symbols",
+			"Focus: Company values and professional service",
+		)
+	}
+
+	// Visual style
+	promptParts = append(promptParts,
+		"",
+		"Visual style:",
+		"- Modern corporate photography/graphic design",
+		"- Clean, professional, trustworthy aesthetic",
+		"- Company logo prominently featured (natural integration)",
+		"- Brand colors incorporated throughout",
+		"- May show team/office (but NOT individual person focus)",
+		"- Infographic elements welcome",
+		"- NO individual selfie or personal brand style",
+		"- NO product sales text or prices",
+	)
+
+	// Brand name prominence (important for business brand)
+	if brandName != "" {
+		promptParts = append(promptParts, fmt.Sprintf("IMPORTANT: Include '%s' logo/name prominently - this is brand building imagery", brandName))
+	}
+
+	// Technical specs
+	promptParts = append(promptParts,
+		"",
+		"Technical specs:",
+		"- Square format 1:1 (1080x1080px)",
+		"- High resolution corporate imagery",
+		"- Professional studio or modern office lighting",
+		"- Clean, uncluttered composition",
+	)
+
+	// Negative guidance - CRITICAL for business brand
+	promptParts = append(promptParts,
+		"",
+		"CRITICAL - DO NOT INCLUDE:",
+		"- Individual person as main focus (this is NOT personal brand)",
+		"- Selfie or personal portrait style",
+		"- Price tags or promotional pricing",
+		"- E-commerce product showcase style",
+		"- Sales messaging or CTAs",
 		"- Cartoon or illustration style",
 	)
 

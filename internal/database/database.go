@@ -424,20 +424,160 @@ func Migrate() error {
 func seedPlanDiscoveryOptions() error {
 	log.Println("🔄 Checking plan discovery seed data...")
 
-	// Seed Personas
-	var personaCount int64
-	DB.Model(&models.PlanPersona{}).Count(&personaCount)
-	if personaCount == 0 {
-		log.Println("📝 Seeding plan personas...")
-		personas := []models.PlanPersona{
-			{ID: "personal_brand", Emoji: "👔", Title: "Building My Personal Brand", Subtitle: "CEO, Founder, Professional, Expert", Description: "Perfect for individuals who want to establish themselves as thought leaders in their industry", ExampleIntro: "I'm CEO of APPZAP, a data-driven restaurant ecosystem company", SortOrder: 1, IsActive: true},
-			{ID: "product_sales", Emoji: "🏪", Title: "Selling Products or Services", Subtitle: "Shop Owner, E-commerce, Service Provider", Description: "Ideal for businesses focused on promoting products and driving sales", ExampleIntro: "I sell handmade organic skincare products online", SortOrder: 2, IsActive: true},
-			{ID: "content_creator", Emoji: "🎨", Title: "Creating Content & Growing Audience", Subtitle: "Influencer, Creator, Blogger", Description: "For creators who want to grow their following and engagement", ExampleIntro: "I create cooking videos and share recipes", SortOrder: 3, IsActive: true},
-			{ID: "local_business", Emoji: "🏠", Title: "Promoting My Local Business", Subtitle: "Restaurant, Cafe, Salon, Service", Description: "Perfect for local businesses wanting to attract nearby customers", ExampleIntro: "I own a coffee shop in downtown Vientiane", SortOrder: 4, IsActive: true},
+	// ════════════════════════════════════════════════════════════════════
+	// SEED 2-STEP PERSONA HIERARCHY (World Standard)
+	// Step 1: Personal vs Business
+	// Step 2: Specific sub-personas
+	// ════════════════════════════════════════════════════════════════════
+	
+	// Check if we need to seed the 2-step hierarchy (check for top-level personas)
+	var topLevelCount int64
+	DB.Model(&models.PlanPersona{}).Where("is_top_level = ?", true).Count(&topLevelCount)
+	
+	if topLevelCount == 0 {
+		log.Println("📝 Seeding 2-step persona hierarchy (World Standard)...")
+		
+		// Step 1: Create/Upsert TOP-LEVEL personas (Personal vs Business)
+		personalParent := "personal"
+		businessParent := "business"
+		
+		topLevelPersonas := []models.PlanPersona{
+			{
+				ID:          "personal",
+				Emoji:       "👤",
+				Title:       "Personal",
+				Subtitle:    "I am the face of my brand",
+				Description: "Content focuses on YOU as an individual - your expertise, journey, personality. Your face and story are the brand.",
+				ExampleIntro: "I share my expertise and personal journey",
+				PersonaType: "personal",
+				IsTopLevel:  true,
+				SortOrder:   1,
+				IsActive:    true,
+			},
+			{
+				ID:          "business",
+				Emoji:       "🏢",
+				Title:       "Business",
+				Subtitle:    "My company/brand is the focus",
+				Description: "Content focuses on your COMPANY - products, services, brand identity. The business is the star, not necessarily you.",
+				ExampleIntro: "Our company provides value through products and services",
+				PersonaType: "business",
+				IsTopLevel:  true,
+				SortOrder:   2,
+				IsActive:    true,
+			},
 		}
-		if err := DB.Create(&personas).Error; err != nil {
-			return err
+		
+		for _, p := range topLevelPersonas {
+			if err := DB.Where("id = ?", p.ID).FirstOrCreate(&p).Error; err != nil {
+				log.Printf("⚠️ Warning: Could not create top-level persona %s: %v", p.ID, err)
+			}
 		}
+		log.Println("✅ Created top-level personas: Personal, Business")
+		
+		// Step 2: Create SUB-PERSONAS under each top-level
+		subPersonas := []models.PlanPersona{
+			// Under "Personal"
+			{
+				ID:          "personal_brand",
+				Emoji:       "👔",
+				Title:       "Expert & Thought Leader",
+				Subtitle:    "CEO, Founder, Professional, Expert",
+				Description: "Perfect for individuals who want to establish themselves as thought leaders in their industry",
+				ExampleIntro: "I'm CEO of APPZAP, a data-driven restaurant ecosystem company",
+				PersonaType: "personal",
+				IsTopLevel:  false,
+				ParentID:    &personalParent,
+				SortOrder:   1,
+				IsActive:    true,
+			},
+			{
+				ID:          "content_creator",
+				Emoji:       "🎨",
+				Title:       "Content Creator",
+				Subtitle:    "Influencer, Creator, Blogger",
+				Description: "For creators who want to grow their following and engagement",
+				ExampleIntro: "I create cooking videos and share recipes",
+				PersonaType: "personal",
+				IsTopLevel:  false,
+				ParentID:    &personalParent,
+				SortOrder:   2,
+				IsActive:    true,
+			},
+			// Under "Business"
+			{
+				ID:          "business_brand",
+				Emoji:       "🏢",
+				Title:       "Business Brand",
+				Subtitle:    "B2B, Tech Company, Startup, Corporate",
+				Description: "Perfect for companies that want to build their BRAND identity. Content features your logo, brand story, customer success stories, and company culture - not necessarily a specific person.",
+				ExampleIntro: "APPZAP is a data-driven restaurant ecosystem company providing POS, market platform, and supply chain solutions",
+				PersonaType: "business",
+				IsTopLevel:  false,
+				ParentID:    &businessParent,
+				SortOrder:   1,
+				IsActive:    true,
+			},
+			{
+				ID:          "product_sales",
+				Emoji:       "🛒",
+				Title:       "E-commerce & Retail",
+				Subtitle:    "Online Shop, Product Sales, Retail",
+				Description: "Ideal for businesses focused on promoting products and driving sales",
+				ExampleIntro: "I sell handmade organic skincare products online",
+				PersonaType: "business",
+				IsTopLevel:  false,
+				ParentID:    &businessParent,
+				SortOrder:   2,
+				IsActive:    true,
+			},
+			{
+				ID:          "local_business",
+				Emoji:       "🏠",
+				Title:       "Local Business",
+				Subtitle:    "Restaurant, Cafe, Salon, Service",
+				Description: "Perfect for local businesses wanting to attract nearby customers",
+				ExampleIntro: "I own a coffee shop in downtown Vientiane",
+				PersonaType: "business",
+				IsTopLevel:  false,
+				ParentID:    &businessParent,
+				SortOrder:   3,
+				IsActive:    true,
+			},
+		}
+		
+		for _, p := range subPersonas {
+			// Use Save to update if exists, create if not
+			var existing models.PlanPersona
+			if err := DB.Where("id = ?", p.ID).First(&existing).Error; err != nil {
+				// Create new
+				if err := DB.Create(&p).Error; err != nil {
+					log.Printf("⚠️ Warning: Could not create sub-persona %s: %v", p.ID, err)
+				} else {
+					log.Printf("✅ Created sub-persona: %s", p.ID)
+				}
+			} else {
+				// Update existing with new hierarchy fields
+				if err := DB.Model(&existing).Updates(map[string]interface{}{
+					"emoji":       p.Emoji,
+					"title":       p.Title,
+					"subtitle":    p.Subtitle,
+					"description": p.Description,
+					"persona_type": p.PersonaType,
+					"is_top_level": p.IsTopLevel,
+					"parent_id":   p.ParentID,
+					"sort_order":  p.SortOrder,
+				}).Error; err != nil {
+					log.Printf("⚠️ Warning: Could not update sub-persona %s: %v", p.ID, err)
+				} else {
+					log.Printf("✅ Updated sub-persona: %s (added hierarchy)", p.ID)
+				}
+			}
+		}
+		
+		log.Println("✅ 2-step persona hierarchy seeded successfully!")
+	} else {
+		log.Println("✅ 2-step persona hierarchy already exists")
 	}
 
 	// Seed Success Goals
@@ -510,11 +650,31 @@ func seedPlanDiscoveryOptions() error {
 func seedPersonaPromptTemplates() error {
 	log.Println("🔄 Checking persona prompt templates seed data...")
 
-	// Check if persona templates already exist
-	var templateCount int64
-	DB.Model(&models.PromptTemplate{}).Where("persona_id IS NOT NULL AND persona_id != ''").Count(&templateCount)
-	if templateCount >= 4 {
-		log.Println("✅ Persona prompt templates already exist")
+	// Check if all 5 persona templates exist (now including business_brand)
+	requiredPersonas := []string{"personal_brand", "product_sales", "content_creator", "local_business", "business_brand"}
+	var existingPersonas []string
+	DB.Model(&models.PromptTemplate{}).
+		Where("persona_id IS NOT NULL AND persona_id != ''").
+		Distinct().
+		Pluck("persona_id", &existingPersonas)
+	
+	allExist := true
+	for _, p := range requiredPersonas {
+		found := false
+		for _, e := range existingPersonas {
+			if e == p {
+				found = true
+				break
+			}
+		}
+		if !found {
+			allExist = false
+			break
+		}
+	}
+	
+	if allExist {
+		log.Println("✅ All persona prompt templates already exist (including business_brand)")
 		return nil
 	}
 
@@ -760,6 +920,81 @@ Emphasize: Local charm, community feel, welcoming atmosphere`,
 			IsActive:   true,
 			IsDefault:  true,
 			SortOrder:  4,
+		},
+
+		// PERSONA 5: BUSINESS BRAND (B2B, Tech Company, Corporate)
+		{
+			Name:        "Business Brand - Corporate/B2B (Lao)",
+			Description: "Template for companies building business brand identity without personal face",
+			Category:    models.CategoryGeneral,
+			Platform:    "facebook",
+			PostType:    "corporate_branding",
+			Language:    models.LanguageLao,
+			PersonaID:   models.PersonaBusinessBrand,
+			TextPromptTemplate: `ທ່ານເປັນນັກສ້າງເນື້ອຫາ Business Branding ມືອາຊີບສຳລັບບໍລິສັດໃນລາວ.
+
+===== ຂໍ້ມູນບໍລິສັດ =====
+- ຊື່ບໍລິສັດ/ແບຣນ: {brand_name}
+- ອຸດສາຫະກຳ: {industry}
+- ລາຍລະອຽດ: {brand_description}
+- ເປົ້າໝາຍ: ສ້າງ Brand Identity ໃຫ້ບໍລິສັດເປັນທີ່ຮູ້ຈັກ ແລະ ໜ້າເຊື່ອຖື
+
+===== ຫົວຂໍ້ເນື້ອຫາ: {theme} =====
+
+===== ໜ້າວຽກ =====
+ສ້າງຄຳບັນຍາຍພາສາລາວສຳລັບ Business Brand Post.
+
+ຄຳແນະນຳ:
+1. ✅ ເນັ້ນຈຸດເດັ່ນ ແລະ ຄຸນຄ່າຂອງບໍລິສັດ
+2. ✅ ແບ່ງປັນຂ່າວສານ, ຄວາມສຳເລັດ, case studies
+3. ✅ ສ້າງຄວາມໜ້າເຊື່ອຖື ແລະ ຄວາມເປັນມືອາຊີບ
+4. ✅ ເລົ່າເລື່ອງບໍລິສັດ, ວັດທະນະທຳອົງກອນ
+5. ✅ ໃຊ້ຂໍ້ມູນ ແລະ ສະຖິຕິເພື່ອສ້າງຄວາມໜ້າເຊື່ອຖື
+6. ❌ ບໍ່ຕ້ອງມີຄົນ ຫຼື ໜ້າຄົນເປັນຈຸດໂຟກັສ
+7. ❌ ບໍ່ຂາຍສິນຄ້າໂດຍກົງ (ເວັ້ນເສຍແຕ່ເປັນຫົວຂໍ້ product launch)
+
+ຮູບແບບການຂຽນ:
+- ໃຊ້ emoji 2-3 ອັນ ທີ່ເປັນມືອາຊີບ (🏢💡🎯📈✨)
+- ໃສ່ hashtag ພາສາລາວ 3-5 ອັນ ກ່ຽວກັບ industry ແລະ business
+- ຂຽນໃນໂຕນ corporate ແຕ່ເຂົ້າເຖິງງ່າຍ
+- ສ້າງຄວາມຮູ້ສຶກເປັນບໍລິສັດທີ່ໜ້າເຊື່ອຖື ແລະ ທັນສະໄໝ
+
+ກະລຸນາສ້າງຄຳບັນຍາຍດຽວເທົ່ານັ້ນ, ບໍ່ຕ້ອງອະທິບາຍ.`,
+			TextTone:  "corporate professional",
+			TextStyle: "business storytelling",
+			ImagePromptTemplate: `Professional corporate branding photography for B2B/tech company in Laos.
+
+COMPANY: {brand_name}
+Industry: {industry}
+Description: {brand_description}
+
+IMPORTANT: This is BUSINESS branding, NOT personal branding. Focus on the COMPANY, not individual people.
+
+SCENE: Corporate environment showcasing the business. Options:
+- Modern office space with brand elements
+- Product/service visualization with company logo
+- Data visualization, infographics, tech elements
+- Team collaboration (no individual faces as focus)
+- Industry-relevant professional setting
+
+STYLE: Corporate, professional, tech-forward. Clean, modern aesthetic. Brand colors prominent. Company logo integration. Data-driven, innovative feel.
+
+VISUAL ELEMENTS:
+- Company logo placement
+- Brand colors
+- Modern typography
+- Tech/data elements if relevant
+- Professional graphics
+
+TECHNICAL: High resolution (1080x1080). Sharp, professional quality. Corporate aesthetic. Clean composition.
+
+DO NOT include: Individual faces as main subject, personal branding style, selfie-style shots, casual lifestyle imagery, product prices`,
+			ImageStyle: "corporate professional photography",
+			Lighting:   "professional studio/office lighting",
+			Background: "modern corporate/tech environment",
+			IsActive:   true,
+			IsDefault:  true,
+			SortOrder:  5,
 		},
 	}
 

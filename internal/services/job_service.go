@@ -371,11 +371,20 @@ func (s *JobService) sendProgressEvent(job *models.Job) {
 		data["reference_type"] = *job.ReferenceType
 	}
 
+	log.Printf("📡 [JOB_WS] Broadcasting job_progress to user %s", job.UserID)
+	log.Printf("📡 [JOB_WS]   - job_id: %s", job.ID)
+	log.Printf("📡 [JOB_WS]   - progress: %d%%", job.Progress)
+	if job.CurrentStep != nil {
+		log.Printf("📡 [JOB_WS]   - current_step: %s", *job.CurrentStep)
+	}
+	
 	s.wsHub.BroadcastToUser(job.UserID, &WebSocketMessage{
 		Type:      WebSocketMessageType("job_progress"),
 		Timestamp: time.Now(),
 		Data:      data,
 	})
+	
+	log.Printf("📡 [JOB_WS] ✅ job_progress sent")
 }
 
 func (s *JobService) sendCompletedEvent(job *models.Job) {
@@ -409,11 +418,17 @@ func (s *JobService) sendCompletedEvent(job *models.Job) {
 		data["reference_type"] = *job.ReferenceType
 	}
 
+	log.Printf("📡 [JOB_WS] Broadcasting job_completed to user %s", job.UserID)
+	log.Printf("📡 [JOB_WS]   - job_id: %s", job.ID)
+	log.Printf("📡 [JOB_WS]   - duration: %dms", durationMs)
+	
 	s.wsHub.BroadcastToUser(job.UserID, &WebSocketMessage{
 		Type:      WebSocketMessageType("job_completed"),
 		Timestamp: time.Now(),
 		Data:      data,
 	})
+	
+	log.Printf("📡 [JOB_WS] ✅ job_completed sent")
 }
 
 func (s *JobService) sendFailedEvent(job *models.Job) {
@@ -444,11 +459,17 @@ func (s *JobService) sendFailedEvent(job *models.Job) {
 		data["reference_type"] = *job.ReferenceType
 	}
 
+	log.Printf("📡 [JOB_WS] Broadcasting job_failed to user %s", job.UserID)
+	log.Printf("📡 [JOB_WS]   - job_id: %s", job.ID)
+	log.Printf("📡 [JOB_WS]   - error: %s", errMsg)
+	
 	s.wsHub.BroadcastToUser(job.UserID, &WebSocketMessage{
 		Type:      WebSocketMessageType("job_failed"),
 		Timestamp: time.Now(),
 		Data:      data,
 	})
+	
+	log.Printf("📡 [JOB_WS] ✅ job_failed sent")
 }
 
 // ==================== Job Executor Interface ====================

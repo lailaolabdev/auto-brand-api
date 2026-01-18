@@ -221,13 +221,28 @@ func (w *ContentPlanWorker) generatePostsWithProgress(ctx context.Context, plan 
 	var goals []string
 	var themes []string
 	var postingTimes []string
+	var plannedMix map[string]int // Percentage-based mix from frontend
 
 	json.Unmarshal(plan.Goals, &goals)
 	json.Unmarshal(plan.ContentThemes, &themes)
 	json.Unmarshal(plan.PostingTimes, &postingTimes)
+	
+	// Check if we have a planned content mix (percentage-based)
+	if plan.ContentMix != nil && len(plan.ContentMix) > 0 {
+		json.Unmarshal(plan.ContentMix, &plannedMix)
+		log.Printf("📊 [CONTENT_PLAN_WORKER] Using percentage-based content mix: %v", plannedMix)
+	}
 
 	// Calculate content mix (how many posts per theme)
-	contentMix := w.distributePostsAcrossThemes(themes, plan.PostsCount)
+	// Use percentage-based distribution if available, otherwise even distribution
+	var contentMix map[string]int
+	if len(plannedMix) > 0 {
+		contentMix = w.distributePostsByPercentage(themes, plannedMix, plan.PostsCount)
+		log.Printf("📊 [CONTENT_PLAN_WORKER] Percentage-based distribution: %v", contentMix)
+	} else {
+		contentMix = w.distributePostsAcrossThemes(themes, plan.PostsCount)
+		log.Printf("📊 [CONTENT_PLAN_WORKER] Even distribution: %v", contentMix)
+	}
 
 	// Generate schedule
 	schedule := w.generateSchedule(plan, postingTimes)
@@ -801,7 +816,7 @@ func (w *ContentPlanWorker) estimateTimeRemaining(startTime time.Time, completed
 	return int(avgPerPost * float64(remaining))
 }
 
-// distributePostsAcrossThemes distributes posts evenly across themes
+// distributePostsAcrossThemes distributes posts evenly across themes (fallback)
 func (w *ContentPlanWorker) distributePostsAcrossThemes(themes []string, totalPosts int) map[string]int {
 	mix := make(map[string]int)
 	if len(themes) == 0 {
@@ -819,6 +834,94 @@ func (w *ContentPlanWorker) distributePostsAcrossThemes(themes []string, totalPo
 		mix[themes[i%len(themes)]]++
 	}
 
+	return mix
+}
+
+// distributePostsByPercentage distributes posts based on percentage mix (from AI strategy)
+// This is the WORLD-STANDARD approach used by professional content planning systems
+// Example: plannedMix = {"thought_leadership": 35, "behind_scenes": 25, ...} (percentages)
+func (w *ContentPlanWorker) distributePostsByPercentage(themes []string, plannedMix map[string]int, totalPosts int) map[string]int {
+	mix := make(map[string]int)
+	if len(themes) == 0 || len(plannedMix) == 0 {
+		return w.distributePostsAcrossThemes(themes, totalPosts) // Fallback to even distribution
+	}
+
+	// Calculate total percentage (should sum to 100, but handle edge cases)
+	totalPercentage := 0
+	for _, pct := range plannedMix {
+		totalPercentage += pct
+	}
+	if totalPercentage == 0 {
+		totalPercentage = 100 // Avoid division by zero
+	}
+
+	// Calculate posts per theme based on percentage
+	allocated := 0
+	for theme, pct := range plannedMix {
+		// Only include themes that are in the selected themes list
+		isValidTheme := false
+		for _, t := range themes {
+			if t == theme {
+				isValidTheme = true
+				break
+			}
+		}
+		if !isValidTheme {
+			continue
+		}
+		
+		// Calculate posts: (percentage / totalPercentage) * totalPosts
+		posts := (pct * totalPosts) / totalPercentage
+		if posts < 1 && pct > 0 {
+			posts = 1 // Ensure at least 1 post for non-zero percentage
+		}
+		mix[theme] = posts
+		allocated += posts
+	}
+
+	// Handle remainder (distribute extra posts to highest percentage themes)
+	remainder := totalPosts - allocated
+	if remainder > 0 {
+		// Sort themes by percentage (highest first)
+		type themePct struct {
+			theme string
+			pct   int
+		}
+		var sortedThemes []themePct
+		for theme, pct := range plannedMix {
+			if _, exists := mix[theme]; exists {
+				sortedThemes = append(sortedThemes, themePct{theme, pct})
+			}
+		}
+		// Simple bubble sort (small list)
+		for i := 0; i < len(sortedThemes); i++ {
+			for j := i + 1; j < len(sortedThemes); j++ {
+				if sortedThemes[j].pct > sortedThemes[i].pct {
+					sortedThemes[i], sortedThemes[j] = sortedThemes[j], sortedThemes[i]
+				}
+			}
+		}
+		// Distribute remainder
+		for i := 0; i < remainder && i < len(sortedThemes); i++ {
+			mix[sortedThemes[i].theme]++
+		}
+	}
+
+	// Handle over-allocation (rare edge case)
+	overAllocated := allocated - totalPosts
+	if overAllocated > 0 {
+		for theme := range mix {
+			if overAllocated <= 0 {
+				break
+			}
+			if mix[theme] > 1 {
+				mix[theme]--
+				overAllocated--
+			}
+		}
+	}
+
+	log.Printf("📊 [CONTENT_MIX] Percentage distribution result: %v (total: %d)", mix, totalPosts)
 	return mix
 }
 

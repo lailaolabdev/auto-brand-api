@@ -31,12 +31,17 @@ func NewContentPlanHandler(strategyService *services.ContentStrategyService) *Co
 
 // CreateContentPlanRequest represents the request to create a content plan
 type CreateContentPlanRequest struct {
-	Goals          []string `json:"goals" validate:"required"`
-	ContentThemes  []string `json:"content_themes" validate:"required"`
-	TargetAudience string   `json:"target_audience" validate:"required"`
-	PostingTimes   []string `json:"posting_times" validate:"required"`
-	Duration       string   `json:"duration" validate:"required"` // "3_days", "7_days", "1_month", "3_months", "6_months"
-	PostsCount     int      `json:"posts_count" validate:"required,min=1,max=200"`
+	Goals          []string       `json:"goals" validate:"required"`
+	ContentThemes  []string       `json:"content_themes" validate:"required"`
+	TargetAudience string         `json:"target_audience" validate:"required"`
+	PostingTimes   []string       `json:"posting_times" validate:"required"`
+	Duration       string         `json:"duration" validate:"required"` // "3_days", "7_days", "1_month", "3_months", "6_months"
+	PostsCount     int            `json:"posts_count" validate:"required,min=1,max=200"`
+	
+	// Content Mix Strategy (percentage-based distribution)
+	// e.g., {"thought_leadership": 35, "behind_scenes": 25, "industry_insights": 25, "personal_journey": 15}
+	// If not provided, posts will be distributed evenly across themes
+	ContentMix     map[string]int `json:"content_mix,omitempty"`
 	
 	// Discovery Flow Context (for persona-aware AI prompts)
 	PersonaID       string `json:"persona_id"`        // personal_brand, product_sales, content_creator, local_business
@@ -113,6 +118,15 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 	goalsJSON, _ := json.Marshal(req.Goals)
 	themesJSON, _ := json.Marshal(req.ContentThemes)
 	timesJSON, _ := json.Marshal(req.PostingTimes)
+	
+	// Convert content mix to JSON (percentage-based distribution)
+	var contentMixJSON datatypes.JSON
+	if len(req.ContentMix) > 0 {
+		contentMixJSON, _ = json.Marshal(req.ContentMix)
+		log.Printf("📊 [CONTENT_PLAN] CreateContentPlan - Content mix percentages: %v", req.ContentMix)
+	} else {
+		log.Printf("📊 [CONTENT_PLAN] CreateContentPlan - No content mix provided, will use even distribution")
+	}
 
 	// Create content plan with status="queued" (async pattern)
 	startDate := time.Now().UTC()
@@ -128,6 +142,7 @@ func (h *ContentPlanHandler) CreateContentPlan(c *fiber.Ctx) error {
 		Duration:           req.Duration,
 		PostsCount:         req.PostsCount,
 		StartDate:          startDate,
+		ContentMix:         contentMixJSON, // ✅ Store percentage-based distribution
 		Status:             "queued", // ✅ Queued, not generating! Worker will process it
 		PostsGenerated:     0,
 		ProgressPercentage: 0,

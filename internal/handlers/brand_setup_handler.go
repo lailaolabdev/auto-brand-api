@@ -19,26 +19,39 @@ func NewBrandSetupHandler() *BrandSetupHandler {
 
 // BrandSetupStatus represents the setup status of a brand
 type BrandSetupStatus struct {
-	HasProducts     bool `json:"has_products"`
-	ProductCount    int  `json:"product_count"`
-	HasLogo         bool `json:"has_logo"`
-	HasHostImages   bool `json:"has_host_images"`   // Host/presenter images for AI content
-	HostImageCount  int  `json:"host_image_count"`
-	HasBrandImages  bool `json:"has_brand_images"`  // Alias for HasHostImages
-	IsComplete      bool `json:"is_complete"`       // All required items present
-	
+	HasProducts    bool `json:"has_products"`
+	ProductCount   int  `json:"product_count"`
+	HasLogo        bool `json:"has_logo"`
+	HasHostImages  bool `json:"has_host_images"` // Host/presenter images for AI content
+	HostImageCount int  `json:"host_image_count"`
+	HasBrandImages bool `json:"has_brand_images"` // Alias for HasHostImages
+	IsComplete     bool `json:"is_complete"`      // All required items present
+
+	// Brand profile info for auto-fill in content creation
+	BrandInfo *BrandInfo `json:"brand_info,omitempty"`
+
 	// Detailed info for products
 	Products []ProductSummary `json:"products,omitempty"`
 }
 
+// BrandInfo provides brand profile data for auto-fill in content creation flow
+type BrandInfo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Industry    string `json:"industry"`
+	Tone        string `json:"tone"`
+	LogoURL     string `json:"logo_url,omitempty"`
+}
+
 // ProductSummary is a lightweight product representation for selection
 type ProductSummary struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	ImageURL *string `json:"image_url"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	ImageURL *string  `json:"image_url"`
 	Price    *float64 `json:"price"`
-	Currency string  `json:"currency"`
-	Category *string `json:"category"`
+	Currency string   `json:"currency"`
+	Category *string  `json:"category"`
 }
 
 // GetSetupStatus returns the current brand's setup status
@@ -122,13 +135,22 @@ func (h *BrandSetupHandler) GetSetupStatus(c *fiber.Ctx) error {
 		HasLogo:        brand.LogoURL != "",
 		HasHostImages:  hasHostImages,
 		HostImageCount: int(hostImageCount),
-		HasBrandImages: hasHostImages, // Alias for backwards compatibility
+		HasBrandImages: hasHostImages,     // Alias for backwards compatibility
 		IsComplete:     len(products) > 0, // Consider complete if has products
 		Products:       productSummaries,
+		// Include brand info for auto-fill in content creation
+		BrandInfo: &BrandInfo{
+			ID:          brand.ID.String(),
+			Name:        brand.Name,
+			Description: brand.Description,
+			Industry:    brand.Industry,
+			Tone:        brand.Tone,
+			LogoURL:     brand.LogoURL,
+		},
 	}
 
-	log.Printf("✅ [BRAND SETUP] GetSetupStatus - Brand %s: %d products, logo: %v", 
-		brand.ID, len(products), status.HasLogo)
+	log.Printf("✅ [BRAND SETUP] GetSetupStatus - Brand %s: %d products, logo: %v, description: %v",
+		brand.ID, len(products), status.HasLogo, brand.Description != "")
 
 	return c.JSON(status)
 }
@@ -196,4 +218,3 @@ func (h *BrandSetupHandler) GetProductsForSelection(c *fiber.Ctx) error {
 		"count":    len(productSummaries),
 	})
 }
-

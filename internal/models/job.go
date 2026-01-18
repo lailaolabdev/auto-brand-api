@@ -219,12 +219,13 @@ type JobFailedEvent struct {
 
 // PostGenerationInput represents input for post generation job
 type PostGenerationInput struct {
-	PostID       uuid.UUID `json:"post_id"`
-	BrandID      uuid.UUID `json:"brand_id"`
-	Feedback     string    `json:"feedback,omitempty"`
-	QuickAction  string    `json:"quick_action,omitempty"`
-	RegenerateText  bool   `json:"regenerate_text"`
-	RegenerateImage bool   `json:"regenerate_image"`
+	PostID          uuid.UUID `json:"post_id"`
+	BrandID         uuid.UUID `json:"brand_id"`
+	Feedback        string    `json:"feedback,omitempty"`
+	QuickAction     string    `json:"quick_action,omitempty"`
+	RegenerateText  bool      `json:"regenerate_text"`
+	RegenerateImage bool      `json:"regenerate_image"`
+	ReferenceImages []string  `json:"reference_images,omitempty"` // URLs of reference images for AI guidance
 }
 
 // PostGenerationResult represents result of post generation job

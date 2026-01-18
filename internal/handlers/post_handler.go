@@ -1484,7 +1484,8 @@ func (h *PostHandler) RetryFailedPost(c *fiber.Ctx) error {
 
 // ChatMessageRequest represents a user message in the regeneration chat
 type ChatMessageRequest struct {
-	Message string `json:"message"` // User's request (e.g., "Add price", "Make it longer")
+	Message         string   `json:"message"`          // User's request (e.g., "Add price", "Make it longer")
+	ReferenceImages []string `json:"reference_images"` // Optional: URLs of reference images to guide AI generation
 }
 
 // SendChatMessage handles chat-based content regeneration
@@ -1768,8 +1769,9 @@ User's specific request: %s
 
 // AsyncChatMessageRequest represents the request for async chat message
 type AsyncChatMessageRequest struct {
-	Message     string `json:"message"`
-	QuickAction string `json:"quick_action,omitempty"` // Optional: predefined quick actions
+	Message         string   `json:"message"`
+	QuickAction     string   `json:"quick_action,omitempty"`     // Optional: predefined quick actions
+	ReferenceImages []string `json:"reference_images,omitempty"` // Optional: URLs of reference images for AI guidance
 }
 
 // SendChatMessageAsync handles chat-based content regeneration asynchronously
@@ -1847,7 +1849,7 @@ func (h *PostHandler) SendChatMessageAsync(c *fiber.Ctx) error {
 	changeIntent := h.analyzeChangeIntent(req.Message)
 	log.Printf("🔍 [POST_CHAT_ASYNC] Intent analysis: text=%v, image=%v", changeIntent.ChangeText, changeIntent.ChangeImage)
 
-	// Create input data for the job
+	// Create input data for the job (including reference images if provided)
 	inputData, _ := json.Marshal(models.PostGenerationInput{
 		PostID:          postUUID,
 		BrandID:         post.BrandID,
@@ -1855,6 +1857,7 @@ func (h *PostHandler) SendChatMessageAsync(c *fiber.Ctx) error {
 		QuickAction:     req.QuickAction,
 		RegenerateText:  changeIntent.ChangeText,
 		RegenerateImage: changeIntent.ChangeImage,
+		ReferenceImages: req.ReferenceImages, // Pass reference images to job
 	})
 
 	// Create the job

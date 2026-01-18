@@ -103,11 +103,13 @@ func (PlanPostingSchedule) TableName() string {
 
 // PlanDiscoveryOptions bundles all options for the discovery flow
 type PlanDiscoveryOptions struct {
-	Personas         []PlanPersona        `json:"personas"`
-	SuccessGoals     []PlanSuccessGoal    `json:"success_goals"`
-	ComfortLevels    []PlanComfortLevel   `json:"comfort_levels"`
-	VisualStyles     []PlanVisualStyle    `json:"visual_styles"`
+	Personas         []PlanPersona         `json:"personas"`
+	SuccessGoals     []PlanSuccessGoal     `json:"success_goals"`
+	ComfortLevels    []PlanComfortLevel    `json:"comfort_levels"`
+	VisualStyles     []PlanVisualStyle     `json:"visual_styles"`
 	PostingSchedules []PlanPostingSchedule `json:"posting_schedules"`
+	Industries       []Industry            `json:"industries"`
+	BrandTones       []BrandTone           `json:"brand_tones"`
 }
 
 // PlanDiscoveryInput represents user's discovery flow input (basic)

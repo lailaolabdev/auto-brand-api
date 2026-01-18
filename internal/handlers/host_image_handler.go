@@ -684,3 +684,55 @@ func (h *HostImageHandler) UploadMultipleHostImages(c *fiber.Ctx) error {
 
 	return c.JSON(response)
 }
+
+// TempUploadImage uploads a temporary image for chat reference
+// POST /brands/:id/host-images/temp-upload
+// Returns just the S3 URL without creating a database record
+func (h *HostImageHandler) TempUploadImage(c *fiber.Ctx) error {
+	log.Printf("🔵 [HOST_IMAGE] Temp upload request received (for chat reference)")
+
+	_, err := middleware.GetUserID(c)
+	if err != nil {
+		return err
+	}
+
+	// Get file from form
+	file, err := c.FormFile("image")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Image file is required",
+		})
+	}
+
+	// Validate file type
+	contentType := file.Header.Get("Content-Type")
+	if contentType != "image/jpeg" && contentType != "image/png" && contentType != "image/webp" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Only JPEG, PNG, and WebP images are supported",
+		})
+	}
+
+	// Validate file size (max 5MB)
+	if file.Size > 5*1024*1024 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Image file size must be less than 5MB",
+		})
+	}
+
+	// Upload to S3 to a temp folder
+	folder := "temp-chat-refs"
+	_, imageURL, err := h.s3Service.UploadFile(file, folder)
+	if err != nil {
+		log.Printf("❌ [HOST_IMAGE] Failed to upload temp image: %v", err)
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to upload image",
+		})
+	}
+
+	log.Printf("✅ [HOST_IMAGE] Temp image uploaded: %s", imageURL)
+
+	return c.JSON(fiber.Map{
+		"url":     imageURL,
+		"message": "Image uploaded successfully",
+	})
+}

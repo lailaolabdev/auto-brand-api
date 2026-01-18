@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"os"
@@ -250,6 +251,16 @@ func main() {
 	defer contentPlanWorker.Stop()
 	log.Println("✅ Content plan background worker started (Redis queue + Gemini image generation)")
 
+	// 🔄 Post Regeneration Worker (Database-based queue)
+	// Processes async post regeneration jobs from SendChatMessageAsync endpoint
+	// Sends real-time progress updates via WebSocket
+	jobService := services.NewJobService(database.GetDB(), wsHub)
+	postJobExecutor := services.NewPostJobExecutor(database.GetDB(), jobService, aiService, geminiImageService)
+	postJobWorker := services.NewPostJobWorker(postJobExecutor)
+	go postJobWorker.Start(context.Background())
+	defer postJobWorker.Stop()
+	log.Println("✅ Post regeneration worker started (async job processing with WebSocket updates)")
+
 	// Initialize Fiber app
 	app := fiber.New(fiber.Config{
 		AppName:      "Digital Artisan API",
@@ -490,8 +501,10 @@ func setupRoutes(app *fiber.App, cfg *config.Config, s3Service *services.S3Servi
 	brands.Get("/current/products/for-selection", brandSetupHandler.GetProductsForSelection)
 
 	// Host/Presenter images (for AI content generation with real hosts)
-	brands.Post("/:id/host-images", hostImageHandler.UploadHostImage)                          // Upload single host image
+	// Note: More specific routes MUST come before generic ones (Fiber routing rule)
 	brands.Post("/:id/host-images/upload-multiple", hostImageHandler.UploadMultipleHostImages) // Upload multiple host images at once
+	brands.Post("/:id/host-images/temp-upload", hostImageHandler.TempUploadImage)              // Temp upload for chat reference
+	brands.Post("/:id/host-images", hostImageHandler.UploadHostImage)                          // Upload single host image
 	brands.Get("/:id/host-images", hostImageHandler.ListHostImages)                            // List host images
 	brands.Patch("/:id/host-images/:imageId/default", hostImageHandler.SetDefaultHostImage)   // Set default host
 	brands.Delete("/:id/host-images/:imageId", hostImageHandler.DeleteHostImage)              // Delete host image

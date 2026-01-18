@@ -57,6 +57,20 @@ func (h *PlanDiscoveryHandler) GetDiscoveryOptions(c *fiber.Ctx) error {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch posting schedules"})
 	}
 
+	// Fetch industries
+	if err := h.DB.Where("is_active = ?", true).
+		Order("sort_order ASC").
+		Find(&options.Industries).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch industries"})
+	}
+
+	// Fetch brand tones
+	if err := h.DB.Where("is_active = ?", true).
+		Order("sort_order ASC").
+		Find(&options.BrandTones).Error; err != nil {
+		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch brand tones"})
+	}
+
 	return c.JSON(options)
 }
 

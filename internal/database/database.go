@@ -105,6 +105,8 @@ func Migrate() error {
 		&models.PlanComfortLevel{},         // Camera comfort level options
 		&models.PlanVisualStyle{},          // Visual style preference options
 		&models.PlanPostingSchedule{},      // Posting schedule options
+		&models.Industry{},                 // Business industry categories
+		&models.BrandTone{},                // Brand communication tones
 	)
 
 	if err != nil {
@@ -408,6 +410,11 @@ func Migrate() error {
 	// Seed persona-specific prompt templates if empty
 	if err := seedPersonaPromptTemplates(); err != nil {
 		log.Printf("⚠️ Warning: Could not seed persona prompt templates: %v", err)
+	}
+
+	// Seed industries and brand tones
+	if err := seedIndustriesAndTones(); err != nil {
+		log.Printf("⚠️ Warning: Could not seed industries and tones: %v", err)
 	}
 
 	return nil
@@ -773,6 +780,75 @@ Emphasize: Local charm, community feel, welcoming atmosphere`,
 	}
 
 	log.Println("✅ Persona prompt templates seed data ready")
+	return nil
+}
+
+// seedIndustriesAndTones seeds the initial industry and brand tone options
+func seedIndustriesAndTones() error {
+	log.Println("🔄 Checking industries and brand tones seed data...")
+
+	// Seed Industries
+	var industryCount int64
+	DB.Model(&models.Industry{}).Count(&industryCount)
+	if industryCount == 0 {
+		log.Println("📝 Seeding industries...")
+		industries := []models.Industry{
+			{ID: "technology", Emoji: "💻", Name: "Technology & Software", Description: "Tech companies, apps, SaaS, IT services", SortOrder: 1, IsActive: true},
+			{ID: "food_beverage", Emoji: "🍔", Name: "Food & Beverage", Description: "Restaurants, cafes, food products, catering", SortOrder: 2, IsActive: true},
+			{ID: "fashion_beauty", Emoji: "👗", Name: "Fashion & Beauty", Description: "Clothing, accessories, cosmetics, skincare", SortOrder: 3, IsActive: true},
+			{ID: "health_wellness", Emoji: "🏥", Name: "Health & Wellness", Description: "Healthcare, fitness, nutrition, mental health", SortOrder: 4, IsActive: true},
+			{ID: "education", Emoji: "📚", Name: "Education & Training", Description: "Schools, courses, tutoring, e-learning", SortOrder: 5, IsActive: true},
+			{ID: "finance", Emoji: "💰", Name: "Finance & Banking", Description: "Banks, investment, insurance, fintech", SortOrder: 6, IsActive: true},
+			{ID: "real_estate", Emoji: "🏠", Name: "Real Estate & Property", Description: "Property sales, rentals, construction", SortOrder: 7, IsActive: true},
+			{ID: "travel_hospitality", Emoji: "✈️", Name: "Travel & Hospitality", Description: "Hotels, tours, airlines, travel agencies", SortOrder: 8, IsActive: true},
+			{ID: "retail_ecommerce", Emoji: "🛒", Name: "Retail & E-commerce", Description: "Online shops, retail stores, marketplaces", SortOrder: 9, IsActive: true},
+			{ID: "agriculture", Emoji: "🌾", Name: "Agriculture & Farming", Description: "Farming, livestock, agricultural products", SortOrder: 10, IsActive: true},
+			{ID: "manufacturing", Emoji: "🏭", Name: "Manufacturing & Industry", Description: "Factories, production, industrial goods", SortOrder: 11, IsActive: true},
+			{ID: "entertainment", Emoji: "🎬", Name: "Entertainment & Media", Description: "Music, movies, gaming, content creation", SortOrder: 12, IsActive: true},
+			{ID: "professional_services", Emoji: "💼", Name: "Professional Services", Description: "Consulting, legal, accounting, marketing", SortOrder: 13, IsActive: true},
+			{ID: "automotive", Emoji: "🚗", Name: "Automotive", Description: "Car sales, repairs, parts, dealerships", SortOrder: 14, IsActive: true},
+			{ID: "home_services", Emoji: "🔧", Name: "Home Services", Description: "Cleaning, repairs, renovation, interior design", SortOrder: 15, IsActive: true},
+			{ID: "sports_fitness", Emoji: "⚽", Name: "Sports & Fitness", Description: "Gyms, sports equipment, coaching", SortOrder: 16, IsActive: true},
+			{ID: "art_creative", Emoji: "🎨", Name: "Art & Creative", Description: "Art, photography, design, crafts", SortOrder: 17, IsActive: true},
+			{ID: "nonprofit", Emoji: "❤️", Name: "Non-profit & NGO", Description: "Charities, foundations, social causes", SortOrder: 18, IsActive: true},
+			{ID: "other", Emoji: "📦", Name: "Other", Description: "Other industries not listed above", SortOrder: 99, IsActive: true},
+		}
+		if err := DB.Create(&industries).Error; err != nil {
+			log.Printf("⚠️ Warning: Failed to seed industries: %v", err)
+		} else {
+			log.Println("✅ Industries seeded successfully")
+		}
+	} else {
+		log.Println("✅ Industries already exist")
+	}
+
+	// Seed Brand Tones
+	var toneCount int64
+	DB.Model(&models.BrandTone{}).Count(&toneCount)
+	if toneCount == 0 {
+		log.Println("📝 Seeding brand tones...")
+		tones := []models.BrandTone{
+			{ID: "friendly", Emoji: "😊", Name: "Friendly", Description: "Warm, approachable, conversational", SortOrder: 1, IsActive: true},
+			{ID: "professional", Emoji: "💼", Name: "Professional", Description: "Formal, business-like, authoritative", SortOrder: 2, IsActive: true},
+			{ID: "playful", Emoji: "🎉", Name: "Playful", Description: "Fun, lighthearted, energetic", SortOrder: 3, IsActive: true},
+			{ID: "inspirational", Emoji: "✨", Name: "Inspirational", Description: "Motivating, uplifting, empowering", SortOrder: 4, IsActive: true},
+			{ID: "educational", Emoji: "📖", Name: "Educational", Description: "Informative, helpful, teaching", SortOrder: 5, IsActive: true},
+			{ID: "luxury", Emoji: "👑", Name: "Luxury & Premium", Description: "Sophisticated, elegant, exclusive", SortOrder: 6, IsActive: true},
+			{ID: "casual", Emoji: "😎", Name: "Casual", Description: "Relaxed, informal, easygoing", SortOrder: 7, IsActive: true},
+			{ID: "bold", Emoji: "🔥", Name: "Bold & Direct", Description: "Confident, assertive, impactful", SortOrder: 8, IsActive: true},
+			{ID: "caring", Emoji: "💝", Name: "Caring & Empathetic", Description: "Understanding, supportive, nurturing", SortOrder: 9, IsActive: true},
+			{ID: "humorous", Emoji: "😂", Name: "Humorous", Description: "Witty, funny, entertaining", SortOrder: 10, IsActive: true},
+		}
+		if err := DB.Create(&tones).Error; err != nil {
+			log.Printf("⚠️ Warning: Failed to seed brand tones: %v", err)
+		} else {
+			log.Println("✅ Brand tones seeded successfully")
+		}
+	} else {
+		log.Println("✅ Brand tones already exist")
+	}
+
+	log.Println("✅ Industries and brand tones seed data ready")
 	return nil
 }
 

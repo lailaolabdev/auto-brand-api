@@ -1571,11 +1571,12 @@ func (h *PostHandler) SendChatMessage(c *fiber.Ctx) error {
 		}
 	}
 
-	// Save user message to conversation history
+	// Save user message to conversation history (including reference images if provided)
 	userConv := models.PostConversation{
-		PostID:  postUUID,
-		Role:    models.RoleUser,
-		Message: req.Message,
+		PostID:          postUUID,
+		Role:            models.RoleUser,
+		Message:         req.Message,
+		ReferenceImages: models.StringArray(req.ReferenceImages), // Store reference image URLs
 	}
 	db.Create(&userConv)
 
@@ -1837,11 +1838,12 @@ func (h *PostHandler) SendChatMessageAsync(c *fiber.Ctx) error {
 		})
 	}
 
-	// Save user message to conversation history
+	// Save user message to conversation history (including reference images if provided)
 	userConv := models.PostConversation{
-		PostID:  postUUID,
-		Role:    models.RoleUser,
-		Message: req.Message,
+		PostID:          postUUID,
+		Role:            models.RoleUser,
+		Message:         req.Message,
+		ReferenceImages: models.StringArray(req.ReferenceImages), // Store reference image URLs
 	}
 	db.Create(&userConv)
 

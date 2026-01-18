@@ -280,6 +280,29 @@ User's specific request: %s
 	post.LastFeedback = &input.Feedback
 	post.RegenerateCount++
 	e.db.Save(&post)
+	
+	// ═══════════════════════════════════════════════════════════════════
+	// CREATE POST VERSION (World Standard - keep all versions for user selection)
+	// ═══════════════════════════════════════════════════════════════════
+	// Unselect all previous versions
+	e.db.Model(&models.PostVersion{}).
+		Where("post_id = ?", post.ID).
+		Update("is_selected", false)
+	
+	// Create new version with updated content
+	newVersion := models.PostVersion{
+		PostID:        post.ID,
+		VersionNumber: post.RegenerateCount + 1, // +1 because original is version 1
+		Caption:       newCaption,
+		ImageURL:      newImageURL,
+		IsSelected:    true, // Latest version is selected by default
+		Feedback:      &input.Feedback,
+	}
+	if err := e.db.Create(&newVersion).Error; err != nil {
+		log.Printf("⚠️ [POST_JOB] Failed to create post version: %v", err)
+	} else {
+		log.Printf("✅ [POST_JOB] Created version %d for post %s", newVersion.VersionNumber, post.ID)
+	}
 
 	e.jobService.UpdateProgress(ctx, job.ID, 95, 4, "ກຳລັງສຳເລັດ... (Finalizing...)")
 

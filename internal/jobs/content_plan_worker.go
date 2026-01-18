@@ -168,7 +168,7 @@ func (w *ContentPlanWorker) processJob(ctx context.Context, job *services.Conten
 		return
 	}
 
-	// Save all generated posts
+	// Save all generated posts + create initial PostVersion (Original)
 	savedCount := 0
 	for i := range posts {
 		if err := w.db.Create(&posts[i]).Error; err != nil {
@@ -176,6 +176,20 @@ func (w *ContentPlanWorker) processJob(ctx context.Context, job *services.Conten
 			continue
 		}
 		savedCount++
+		
+		// Create initial version (Version 1 - Original)
+		// This allows users to see all versions including the original
+		initialVersion := models.PostVersion{
+			PostID:        posts[i].ID,
+			VersionNumber: 1,
+			Caption:       posts[i].Caption,
+			ImageURL:      posts[i].ImageURL,
+			IsSelected:    true, // Original is selected by default
+			Feedback:      nil,  // No feedback for original
+		}
+		if err := w.db.Create(&initialVersion).Error; err != nil {
+			log.Printf("⚠️ [CONTENT_PLAN_WORKER] Failed to create initial version for post %d: %v", i+1, err)
+		}
 	}
 
 	// Calculate content mix

@@ -1,11 +1,33 @@
 package models
 
 import (
+	"database/sql/driver"
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+// StringArray is a custom type for storing string arrays in JSONB
+type StringArray []string
+
+// Value implements the driver.Valuer interface for database writes
+func (s StringArray) Value() (driver.Value, error) {
+	if s == nil {
+		return nil, nil
+	}
+	return json.Marshal(s)
+}
+
+// Scan implements the sql.Scanner interface for database reads
+func (s *StringArray) Scan(value interface{}) error {
+	if value == nil {
+		*s = nil
+		return nil
+	}
+	return json.Unmarshal(value.([]byte), s)
+}
 
 // ConversationRole constants
 const (
@@ -30,6 +52,9 @@ type PostConversation struct {
 	// Message content
 	Role    string `gorm:"not null" json:"role"` // user, assistant, system
 	Message string `gorm:"type:text;not null" json:"message"`
+
+	// Reference images (for user messages) - URLs of images provided as visual guidance
+	ReferenceImages StringArray `gorm:"type:jsonb" json:"reference_images,omitempty"`
 
 	// What was requested/generated
 	ConversationType string `gorm:"default:'text_only'" json:"conversation_type"` // text_only, image_only, both

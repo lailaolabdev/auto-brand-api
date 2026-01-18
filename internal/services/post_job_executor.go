@@ -185,22 +185,41 @@ User's specific request: %s
 %s`,
 				baseImagePrompt, input.Feedback, styleInstruction)
 
-			var referenceURLs []string
-			if previousImageURL != "" {
-				referenceURLs = append(referenceURLs, previousImageURL)
+		var referenceURLs []string
+		
+		// PRIORITY 1: User-provided reference images from chat (MOST IMPORTANT)
+		// These are explicitly chosen by the user for this regeneration
+		if len(input.ReferenceImages) > 0 {
+			log.Printf("📎 [POST_JOB] Adding %d user-provided reference images", len(input.ReferenceImages))
+			referenceURLs = append(referenceURLs, input.ReferenceImages...)
+		}
+		
+		// PRIORITY 2: Previous post image (for style continuity)
+		if previousImageURL != "" {
+			referenceURLs = append(referenceURLs, previousImageURL)
+		}
+		// PRIORITY 3: Host image as reference for personal branding
+		if hostImageURL != "" && (personaID == "personal_brand" || personaID == "content_creator") {
+			referenceURLs = append(referenceURLs, hostImageURL)
+		}
+		// PRIORITY 4: Product image as reference if available (for product_sales/local_business)
+		if productImageURL != "" && (personaID == "product_sales" || personaID == "local_business" || personaID == "") {
+			referenceURLs = append(referenceURLs, productImageURL)
+		}
+		
+		log.Printf("📎 [POST_JOB] Total reference images for AI: %d", len(referenceURLs))
+		for i, url := range referenceURLs {
+			displayURL := url
+			if len(displayURL) > 80 {
+				displayURL = displayURL[:77] + "..."
 			}
-			// Add host image as reference for personal branding
-			if hostImageURL != "" && (personaID == "personal_brand" || personaID == "content_creator") {
-				referenceURLs = append(referenceURLs, hostImageURL)
-			}
-			// Add product image as reference if available (for product_sales/local_business)
-			if productImageURL != "" && (personaID == "product_sales" || personaID == "local_business" || personaID == "") {
-				referenceURLs = append(referenceURLs, productImageURL)
-			}
+			log.Printf("📎 [POST_JOB]   Reference %d: %s", i+1, displayURL)
+		}
 
-			e.jobService.UpdateProgress(ctx, job.ID, 50, 2, "ກຳລັງວາດຮູບດ້ວຍ AI... (AI drawing image...)")
-
-			result, err := e.geminiImageService.RegenerateImage(imagePrompt, input.Feedback, referenceURLs)
+		e.jobService.UpdateProgress(ctx, job.ID, 50, 2, "ກຳລັງວາດຮູບດ້ວຍ AI... (AI drawing image...)")
+		
+		log.Printf("🎨 [POST_JOB] Image prompt (user feedback): %s", input.Feedback)
+		result, err := e.geminiImageService.RegenerateImage(imagePrompt, input.Feedback, referenceURLs)
 			if err != nil {
 				log.Printf("⚠️ [POST_JOB] Image generation failed: %v", err)
 				post.ImageStatus = models.GenerationStatusFailed
